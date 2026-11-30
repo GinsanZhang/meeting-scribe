@@ -15,7 +15,7 @@ Meeting Scribe is a personal digital secretary that supports you during that wor
 | | Stage 1: private advisor (current focus) | Stage 2: meeting participant (next stage) |
 |---|---|---|
 | Role | Listen, record, and privately help you understand and respond | Directly participate in the meeting as your digital secretary |
-| Questions and answers | You ask or select a meeting question; answers and suggested responses are shown to you | The secretary can respond to participants' questions and contribute to the discussion directly |
+| Questions and answers | Automatically recognize meeting questions and prepare suggestions; you can also ask manually | The secretary can respond to participants' questions and contribute to the discussion directly |
 | Who speaks | You decide whether and how to use each suggestion | The secretary can speak in the meeting within the participation mode you choose |
 | Shared foundation | Live record, meeting context, knowledge-base retrieval, supporting sources | Builds on the same record, context, knowledge, and sources |
 
@@ -29,7 +29,7 @@ Stage 1 is the current product development scope, not a claim that these feature
 - **Knowledge-base support**: retrieve relevant material from your selected documents, previous meeting records, and project knowledge. Answers should cite the supporting source or meeting passage and make missing information clear.
 - **Meeting follow-through**: turn the discussion into a summary, decisions, action items, and unresolved questions that can support later meetings.
 
-Example: someone asks why a delivery date changed. You ask the secretary for help; it combines the current discussion with a relevant project record, then privately shows a suggested response with its supporting sources.
+Example: someone asks why a delivery date changed. The secretary recognizes the question, combines the current discussion with a relevant project record, and shows a suggested response with its supporting sources. You can ask follow-up questions at any time.
 
 ### Interaction principles
 
@@ -132,6 +132,10 @@ Select the MeetingScribe scheme and run. First run downloads the Whisper model (
 > Note: this scaffold was written on a Linux machine with no Xcode, so it has **not been compiled yet**. The WhisperKit/SpeakerKit call sites were verified against the Argmax source (argmax-oss-swift 1.0.0), but the first Xcode build is the real check — expect a few API nits, most likely in `Capture/AudioCapture.swift` (CMSampleBuffer conversion) and the `WhisperKit(WhisperKitConfig(...))` initializer. Paste the build errors back and they will be fixed.
 
 ## Product and interaction designs
+
+The [product requirements](docs/requirements.md) define the Stage 1 scope, feature behavior, current implementation gaps, and open decisions. The [acceptance scenarios](docs/acceptance-scenarios.md) provide a checklist for future implementation validation.
+
+Confirmed defaults: support both meeting modes; begin with local knowledge-file import while identifying the user's existing sources; record and transcribe locally with a choice of local or cloud assistance; provide moderately proactive suggestions; ship manual speaker association before cross-meeting recognition; retain recordings locally unless the user deletes them or enables a retention period. The requirements document records the remaining usage information and engineering details separately.
 
 See the [design gallery](design/README.md) for the latest product concept, mascot motion keyframes, and six key interaction screens: meeting setup, voiceprint association, knowledge-base selection, source inspection, live minutes editing, and post-meeting archiving. The [interaction flow notes](design/interaction-flows.md) describe transitions and edge states. These are static design targets, not implemented features.
 
