@@ -38,6 +38,7 @@ final class AudioCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
 
     /// Starts capture and returns the stream of audio chunks.
     /// Call `stop()` to end the stream.
+    @MainActor
     func start(mode: MeetingMode) async throws -> AsyncStream<CapturedAudio> {
         try startMicrophone()
         if mode == .online {
@@ -46,6 +47,7 @@ final class AudioCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
         return audioStream
     }
 
+    @MainActor
     func stop() {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
@@ -78,8 +80,9 @@ final class AudioCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
 
     // MARK: - System audio (ScreenCaptureKit)
 
+    @MainActor
     private func startSystemAudio() async throws {
-        let content = try await SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first else { throw CaptureError.noDisplay }
         // Audio-only capture: no video frames are requested.
         let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
@@ -165,9 +168,14 @@ enum AudioSampleConverter {
         var blockBuffer: CMBlockBuffer?
         let status = listBytes.withUnsafeMutableBytes { rawPtr in
             CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-                sampleBuffer, nil,
-                rawPtr.baseAddress!.assumingMemoryBound(to: AudioBufferList.self),
-                listCapacity, nil, nil, 0, &blockBuffer)
+                sampleBuffer,
+                bufferListSizeNeededOut: nil,
+                bufferListOut: rawPtr.baseAddress!.assumingMemoryBound(to: AudioBufferList.self),
+                bufferListSize: listCapacity,
+                blockBufferAllocator: nil,
+                blockBufferMemoryAllocator: nil,
+                flags: 0,
+                blockBufferOut: &blockBuffer)
         }
         guard status == noErr else { return nil }
 
@@ -210,10 +218,10 @@ enum AudioSampleConverter {
         let byteCount = min(Int(buffer.mDataByteSize), frames * bytesPerSample)
         if isFloat {
             guard let dst = pcmBuffer.floatChannelData?[channel] else { return }
-            src.copyMemory(to: dst, byteCount: byteCount)
+            UnsafeMutableRawPointer(dst).copyMemory(from: src, byteCount: byteCount)
         } else {
             guard let dst = pcmBuffer.int16ChannelData?[channel] else { return }
-            src.copyMemory(to: dst, byteCount: byteCount)
+            UnsafeMutableRawPointer(dst).copyMemory(from: src, byteCount: byteCount)
         }
     }
 

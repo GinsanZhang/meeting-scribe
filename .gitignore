@@ -26,7 +26,7 @@ xcuserdata/
 # Swift Package Manager
 .swiftpm/
 Packages/
-Package.resolved
+# Track Package.resolved so app and test builds use the same dependency versions.
 .build/
 
 # Models & local data (downloaded at runtime, never committed)

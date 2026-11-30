@@ -129,7 +129,9 @@ open Package.swift   # in Xcode 16+, macOS 14+
 
 Select the MeetingScribe scheme and run. First run downloads the Whisper model (~145 MB for base) and the SpeakerKit models from Hugging Face, then works offline. First run will also prompt for microphone and screen recording permission.
 
-> Note: this scaffold was written on a Linux machine with no Xcode, so it has **not been compiled yet**. The WhisperKit/SpeakerKit call sites were verified against the Argmax source (argmax-oss-swift 1.0.0), but the first Xcode build is the real check — expect a few API nits, most likely in `Capture/AudioCapture.swift` (CMSampleBuffer conversion) and the `WhisperKit(WhisperKitConfig(...))` initializer. Paste the build errors back and they will be fixed.
+For command-line development, use `sh scripts/swift.sh build`. To create a signed local application bundle with the microphone usage description, run `sh scripts/build-app.sh`, then open `build/Meeting Scribe.app`. These scripts keep package and compiler caches in writable locations; `Package.resolved` records the dependency versions.
+
+The scaffold now compiles on macOS with Swift 6.3.3 after correcting the initial API call sites. Recording, model inference, permissions, and the new product requirements still need behavioral and runtime validation. See the [development status](docs/development-status.md) and [proposed TDD boundaries](docs/testing-strategy.md).
 
 ## Product and interaction designs
 
