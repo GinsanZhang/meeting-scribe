@@ -18,14 +18,14 @@
 | A-12 依据与原声核对 | `anEvidenceExcerptHighlightsTheExactSupportingClauseWithContext`、`anEvidenceExcerptFallsBackToTheFullSourceWhenThereIsNoVerbatimMatch`；隔离 QA 已验证当前会议与归档问答/建议沿用同一依据面板 | 行为/隔离 UI 已覆盖 | 文件替换/移除后的全路径复测 |
 | A-13 修订保护 | `anEditedMinuteKeepsItsTextUntilTheUserAcceptsAnUpdate`、`changingATaskOwnerAndDueDateKeepsThePreviousFieldsAfterReopening`、`aLateDiskSaveCannotOverwriteANewerUserRevision` | 行为已覆盖 | 原生键盘焦点和更多保存失败路径 |
 | A-14 保存、归档、恢复 | `minutesAndUserEditsSurviveReopeningTheLocalArchive`、`interruptedMeetingRecoveryPreservesUntranscribedAudio`、`preparingToQuitStopsCaptureAndSavesARecoverableDraftWithoutWaitingForInference`；隔离 QA 已验证未完成会议提示、恢复记录、待审阅和保存归档入口 | 行为/隔离 UI 已覆盖 | 真实意外退出/断电与完整 UI 路径 |
-| A-15 知识收录与删除 | `addingMeetingMinutesToKnowledgeRequiresExplicitlyConfirmedNotes`、`deletingOneMeetingIsRecoverableAndLeavesOtherMeetingsUntouched`、`permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings` | 行为已覆盖 | 全量 UI 删除影响复核 |
+| A-15 知识收录与删除 | `addingMeetingMinutesToKnowledgeRequiresExplicitlyConfirmedNotes`、`deletingOneMeetingIsRecoverableAndLeavesOtherMeetingsUntouched`、`permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings`；隔离 QA 已验证移入回收站确认文案，未执行删除 | 行为/部分隔离 UI 已覆盖 | 用户授权后的完整 UI 删除、恢复和影响复核 |
 | A-16 静音、缺失、音源中断 | `silentRecordingDoesNotProduceInventedSpeech`、`aSystemAudioInterruptionIsSavedWhileMicrophoneRecordingContinues`、`anUnavailableLocalAssistantGivesARecoverableMessage` | 合成行为已覆盖 | 真实音源中断和设备权限 |
 | A-17 状态、动效、键盘 | `ContentView`/`SecretaryCompanion` 已接入状态和减少动态效果；隔离 QA 已见秘书、准备和详情状态，并验证 Cmd-N 新建会议、Cmd-S 保存归档；Tab 可进入秘书提问输入框，设置页显示系统动效状态；归档详情展示秘书问答与建议 | 隔离 UI 已覆盖主要快捷键及部分焦点路径 | 完整键盘焦点顺序、实际系统减少动态效果开关人工复测 |
 | A-18 本地/云端辅助设置 | `theSelectedCloudModelUsesItsEndpointAndBearerKey`；隔离 QA 已验证服务/模型设置与本地处理说明 | 行为/隔离 UI 已覆盖 | 真实服务失败降级和发送范围复核 |
 | A-19 声纹记忆 | `rememberedVoicesReturnOnlyUnconfirmedCandidatesAndForgettingStopsFutureMatches`、`unsuitableVoiceReferencesAreRejectedWithoutSavingAMemory` | 合成行为已覆盖 | 真人声纹阈值与中文质量 |
 | A-20 混合分组拆分 | `aMixedSpeakerGroupCanBeSplitBySelectingSpecificUtterances` | 行为已覆盖 | 真实多人重叠片段 |
 | A-21 历史检索与导出 | `historySearchFindsSpokenContentWithinTheChosenDates`、`historySearchFindsManualAssistantQuestionsAndAnswers`、`markdownExportPreservesUnresolvedQuestionsAndTaskConfirmation`、`markdownExportPreservesAssistantQuestionsSuggestionsAndStatuses`（含原话与资料依据）、`aLongPDFExportIncludesTheLastUtteranceOnLaterPages`；隔离 QA 通过系统保存面板将 Markdown 与 PDF 写入 `/private/tmp`，并核对实际文件内容和 PDFKit 页数/文本 | 行为/隔离 UI/排版已覆盖 | 完整清理路径和真实资料规模 |
-| A-22 录音保留与清理 | `audioRetentionIsOptInAndOnlyCleansExpiredArchivedAudio`；隔离 QA 已验证 7 天设置、启动时到期清理、清理后详情提示、禁用播放按钮和“音频不可用”状态 | 行为/隔离 UI 已覆盖 | 真实文件系统与用户确认删除路径复核 |
+| A-22 录音保留与清理 | `audioRetentionIsOptInAndOnlyCleansExpiredArchivedAudio`；隔离 QA 已验证 7 天设置、启动时到期清理、清理后详情提示、禁用播放按钮和“音频不可用”状态，以及录音清理不可恢复确认文案 | 行为/隔离 UI 已覆盖 | 真实文件系统与用户授权后的删除执行复核 |
 
 ## 当前发布判断
 
