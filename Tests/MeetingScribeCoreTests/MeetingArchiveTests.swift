@@ -327,6 +327,33 @@ import MeetingScribeCore
     #expect(found.records.first?.startedAt == Date(timeIntervalSince1970: 2_000))
 }
 
+@Test func historySearchFindsManualAssistantQuestionsAndAnswers() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    var record = MeetingRecord(title: "会中问答", mode: .online)
+    record.startedAt = Date(timeIntervalSince1970: 4_000)
+    try await archive.save(record)
+
+    let exchangeID = UUID()
+    let stateJSON: [String: Any] = [
+        "conversation": [[
+            "id": exchangeID.uuidString,
+            "question": "客户验收需要哪些前提？",
+            "text": "需要测试通过和客户书面确认。",
+            "status": "ready",
+            "utteranceIDs": []
+        ]]
+    ]
+    let state = try JSONDecoder().decode(AssistantState.self, from: JSONSerialization.data(withJSONObject: stateJSON))
+    try await archive.saveAssistant(state, for: record.id)
+
+    let foundByQuestion = try await archive.list(query: "客户验收")
+    #expect(foundByQuestion.records.map(\.id) == [record.id])
+    let foundByAnswer = try await archive.list(query: "书面确认")
+    #expect(foundByAnswer.records.map(\.id) == [record.id])
+}
+
 @Test func anEarlierAssistantDraftLoadsWithoutLosingItsUserRevision() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

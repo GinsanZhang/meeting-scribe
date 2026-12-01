@@ -335,6 +335,14 @@
 - 绿：修正字符串插值，并在回收站 sheet 内显示实际不可读数量、保留可恢复列表和“关闭提示”按钮；独立包 `com.meeting-scribe.qa.warning` 复测显示“回收站有 1 条记录”。
 - 修正后完整核心回归仍为 **151/151**，Release QA 包构建并签名通过。
 
+## 历史检索覆盖会中问答（155）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `historySearchFindsManualAssistantQuestionsAndAnswers` | 历史检索只检查标题、转录和自动纪要；用户在会中向秘书提过的问题及回答无法被搜到 | `MeetingArchive.list(query:)` 同时检查自动建议、手动问答的问题和回答正文；原有标题、转录、纪要和日期过滤保持不变 |
+
+本轮按红→绿完成；完整核心回归增至 **155/155**。搜索仍只返回会议记录，不改变问答、引用或纪要内容。
+
 ## 金额问题相关性与引用前提完整性护栏（154）
 
 | 测试名 | 红灯 | 绿灯 |
@@ -343,4 +351,4 @@
 | `anAutomaticAmountQuestionWithAnOffTopicAnswerIsKeptAsInsufficientEvidence` | 自动问题把验收日期答案标为 ready | 自动问题复用相关性护栏，降级为依据不足 |
 | `anAutomaticKnowledgeAnswerKeepsEveryExplicitPrerequisiteFromTheCitedPassage` | 引用条款但漏掉“测试通过”前提，仍可作为候选答案展示 | 识别测试、确认、验收等资料前提；缺失时降级并列出缺失项，同时保留来源/待核对提示 |
 
-本轮红→绿后完整核心回归为 **154/154**，Release 构建与签名通过；隔离 `qwen2.5:7b` 合成四场景复测通过限定检查。模型检查仍只覆盖固定夹具，不替代真实会议语义、延迟、设备和 A01–A22 验收。
+本轮红→绿后完整核心回归为 **154/154**，Release 构建与签名通过；隔离 `qwen2.5:7b` 合成四场景复测通过限定检查。模型检查仍只覆盖固定夹具，不替代真实会议语义、延迟、设备和 A01–A22 验收。后续历史检索补丁将回归提升为 155/155。

@@ -24,11 +24,11 @@
 | A-18 本地/云端辅助设置 | `theSelectedCloudModelUsesItsEndpointAndBearerKey`；隔离 QA 已验证服务/模型设置与本地处理说明 | 行为/隔离 UI 已覆盖 | 真实服务失败降级和发送范围复核 |
 | A-19 声纹记忆 | `rememberedVoicesReturnOnlyUnconfirmedCandidatesAndForgettingStopsFutureMatches`、`unsuitableVoiceReferencesAreRejectedWithoutSavingAMemory` | 合成行为已覆盖 | 真人声纹阈值与中文质量 |
 | A-20 混合分组拆分 | `aMixedSpeakerGroupCanBeSplitBySelectingSpecificUtterances` | 行为已覆盖 | 真实多人重叠片段 |
-| A-21 历史检索与导出 | `historySearchFindsSpokenContentWithinTheChosenDates`、`markdownExportPreservesUnresolvedQuestionsAndTaskConfirmation`、`aLongPDFExportIncludesTheLastUtteranceOnLaterPages`；合成 PDF 已逐页检查 | 行为/合成排版已覆盖 | 完整原生导出路径和真实资料规模 |
+| A-21 历史检索与导出 | `historySearchFindsSpokenContentWithinTheChosenDates`、`historySearchFindsManualAssistantQuestionsAndAnswers`、`markdownExportPreservesUnresolvedQuestionsAndTaskConfirmation`、`aLongPDFExportIncludesTheLastUtteranceOnLaterPages`；合成 PDF 已逐页检查 | 行为/合成排版已覆盖 | 完整原生导出路径和真实资料规模 |
 | A-22 录音保留与清理 | `audioRetentionIsOptInAndOnlyCleansExpiredArchivedAudio`；隔离 QA 已验证设置持久化与边界文案 | 行为/隔离 UI 已覆盖 | 时间推移后的完整 UI 与真实文件系统复核 |
 
 ## 当前发布判断
 
-- 核心行为回归：**154/154**；正式 Release 构建与签名通过。
+- 核心行为回归：**155/155**；正式 Release 构建与签名通过。
 - 已覆盖项可以作为 Stage 1 开发完成证据，但不能替代真实麦克风、真实系统音频、真人声纹、长会议性能和真实模型语义验收。
 - 第二阶段真实参会不在本矩阵，也不计入第一阶段发布判断。

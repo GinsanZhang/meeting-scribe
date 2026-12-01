@@ -78,7 +78,14 @@ public actor MeetingArchive {
             if let until, (record.startedAt ?? .distantFuture) > until { return false }
             if query.isEmpty || record.title.localizedCaseInsensitiveContains(query) { return true }
             if record.utterances.contains(where: { $0.text.localizedCaseInsensitiveContains(query) || $0.speaker.name.localizedCaseInsensitiveContains(query) }) { return true }
-            return (try? loadAssistant(for: record.id).notes.contains { $0.text.localizedCaseInsensitiveContains(query) }) == true
+            guard let assistant = try? loadAssistant(for: record.id) else { return false }
+            if assistant.notes.contains(where: { $0.text.localizedCaseInsensitiveContains(query) }) { return true }
+            if assistant.assistance.contains(where: {
+                $0.question.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query)
+            }) { return true }
+            return assistant.conversation.contains(where: {
+                $0.question.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query)
+            })
         }.sorted { ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast) }
         return ArchiveListing(records: records, unreadableCount: unreadable)
     }
