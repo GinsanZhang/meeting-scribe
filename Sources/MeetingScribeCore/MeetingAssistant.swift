@@ -446,20 +446,25 @@ public actor MeetingAssistant {
                     && Set(answer.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
                 let hasEvidence = !answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty
                 let topicMatches = Self.answerAddressesQuestion(answer.text, question: text)
+                let knowledgeCitationRequired = !knowledge.isEmpty && Self.requiresKnowledgeCitation(for: text)
+                let missingKnowledgeCitation = answer.status == .ready && knowledgeCitationRequired && answer.passageIDs.isEmpty
                 let sourceTexts = evidence.map(\.text) + knowledge.map(\.text)
                 let unsupportedConflictSelection = Self.selectsUnprioritizedConflict(answer.text, question: text, sources: sourceTexts)
                 let valid = referencesValid && hasEvidence && (answer.status != .ready || topicMatches) && !unsupportedConflictSelection
+                    && !missingKnowledgeCitation
                 let explainsMissingEvidence = referencesValid && answer.status == .insufficientEvidence
                     && !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let safeText: String
                 if answer.status == .ready && !topicMatches {
                     safeText = Self.missingTopicExplanation(for: text)
+                } else if missingKnowledgeCitation {
+                    safeText = "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
                 } else if unsupportedConflictSelection {
                     safeText = Self.unprioritizedConflictExplanation
                 } else {
                     safeText = answer.text
                 }
-                state.conversation[index].text = (answer.status == .ready && !topicMatches) || unsupportedConflictSelection || valid || explainsMissingEvidence
+                state.conversation[index].text = (answer.status == .ready && !topicMatches) || missingKnowledgeCitation || unsupportedConflictSelection || valid || explainsMissingEvidence
                     ? safeText : "缺少可核对的来源，请补充资料或确认现场信息。"
                 state.conversation[index].status = valid && answer.status == .ready ? .ready : .insufficientEvidence
                 if valid && !currentKnowledge { state.conversation[index].status = .stale }
@@ -649,12 +654,16 @@ public actor MeetingAssistant {
                 guard !dismissedInSameContext else { continue }
                 let valid = !proposal.utteranceIDs.isEmpty && Set(proposal.utteranceIDs).isSubset(of: available)
                     && Set(proposal.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
+                let questionContext = ([proposal.question] + meeting.utterances.filter { proposal.utteranceIDs.contains($0.id) }.map(\.text)).joined(separator: " ")
+                let knowledgeCitationRequired = !knowledge.isEmpty && Self.requiresKnowledgeCitation(for: questionContext)
+                let missingKnowledgeCitation = proposal.kind == .question && proposal.status == .ready
+                    && knowledgeCitationRequired && proposal.passageIDs.isEmpty
                 let lacksAnswer = proposal.kind == .question && (proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || Self.questionKey(proposal.text) == Self.questionKey(proposal.question))
                 let card = AssistanceCard(
                     id: UUID(), kind: proposal.kind, question: proposal.question,
-                    text: valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。",
-                    status: valid ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
+                    text: missingKnowledgeCitation ? "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。" : (valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。"),
+                    status: valid && !missingKnowledgeCitation ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
                     utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
                     knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },
                     sourceTexts: latestSpeech.filter { proposal.utteranceIDs.contains($0.key) }, contextNote: output.contextNote
@@ -715,6 +724,12 @@ public actor MeetingAssistant {
     private static func missingTopicExplanation(for question: String) -> String {
         let topic = question.localizedCaseInsensitiveContains("金额") || question.localizedCaseInsensitiveContains("amount") ? "金额" : "费用或金额"
         return "现有会议与资料未提供\(topic)依据，暂不能确定；请补充报价或计费条款。"
+    }
+
+    private static func requiresKnowledgeCitation(for question: String) -> Bool {
+        let terms = ["条款", "资料", "依据", "根据", "合同", "文档", "文件", "policy", "document", "source"]
+        let normalized = question.lowercased()
+        return terms.contains(where: normalized.contains)
     }
 
     private static let unprioritizedConflictExplanation =

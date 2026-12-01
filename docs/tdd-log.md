@@ -251,4 +251,13 @@
 
 ## 原生回声抑制准备
 
-在 `NativeAudioCapture` 启动麦克风引擎前调用 Apple `setVoiceProcessingEnabled(true)`；输入设备不支持时降级为普通录音，不把编译或替身测试误称为声学回声通过。当前核心回归仍为 **140 项**，需在真实扬声器/耳机、录制中回放和不同系统输入设备上实测 A-04。
+在 `NativeAudioCapture` 启动麦克风引擎前调用 Apple `setVoiceProcessingEnabled(true)`；输入设备不支持时降级为普通录音，不把编译或替身测试误称为声学回声通过。当前核心回归为 **142 项**，需在真实扬声器/耳机、录制中回放和不同系统输入设备上实测 A-04。
+
+## 资料引用完整性护栏
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady | 明确要求资料/条款依据的问题，即使答案没有 `passageIDs` 也显示 ready | 资料检索有结果但答案没有引用时降为依据不足，并给出可重试/补充依据提示 |
+| autonomousAdviceThatUsesDocumentsMustCarryTheirCitation | 自动问题卡片使用资料内容却不携带资料引用，仍显示 ready | 问题或其原话明确涉及资料/条款且未返回引用时，自动卡片降为依据不足 |
+
+该增量后完整核心回归为 **142 项通过**；真实 Qwen 语义、真实设备和完整原生路径仍需独立复核。

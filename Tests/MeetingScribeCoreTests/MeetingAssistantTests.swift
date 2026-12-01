@@ -347,6 +347,29 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.utteranceIDs == [speech.id])
 }
 
+@Test func aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("上线条款.txt")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try "上线条件：测试通过并取得客户书面确认。".write(to: source, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(source)
+    var meeting = MeetingRecord(title: "资料引用护栏", mode: .online)
+    let speech = Utterance(text: "根据上线条款，周五能发布吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+        text: "需要测试通过并取得客户确认。", utteranceIDs: [speech.id], status: .ready))), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.ask("根据上线条款，周五能发布吗？", in: meeting)
+
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .insufficientEvidence)
+    #expect(answer.knowledge.isEmpty)
+    #expect(answer.text.contains("来源") || answer.text.contains("依据"))
+}
+
 @Test func conflictingEvidenceWithoutAnExplicitPriorityCannotSelectOneVersion() async throws {
     var meeting = MeetingRecord(title: "冲突资料不得擅自选版", mode: .online)
     let first = Utterance(text: "条款 A 要求客户书面确认。", start: 0, end: 1, source: .system, speaker: .remote)
@@ -763,6 +786,30 @@ private struct KnowledgeAnswerModel: AssistantGenerating {
     #expect(card.text == "交付安排：周五验收、周一上线")
     #expect(card.knowledge.first?.documentID == selected.id)
     #expect(card.status == .ready)
+}
+
+@Test func autonomousAdviceThatUsesDocumentsMustCarryTheirCitation() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收条款.txt")
+    try "验收条件：测试通过并取得客户书面确认。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    var meeting = MeetingRecord(title: "自动建议引用护栏", mode: .online)
+    meeting.utterances = [Utterance(text: "根据验收条款，周五能发布吗？", start: 0, end: 1, source: .system, speaker: .remote)]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(kind: .question, question: "周五能发布吗？", text: "需要测试通过并取得客户确认。", status: .ready,
+                            utteranceIDs: meeting.utterances.map(\.id))
+    ])), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first)
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.knowledge.isEmpty)
+    #expect(card.text.contains("来源") || card.text.contains("依据"))
 }
 
 private struct KnowledgeAdviceModel: AssistantGenerating {
