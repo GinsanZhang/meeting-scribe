@@ -8,6 +8,24 @@ import MeetingScribeCore
         let archive = try MeetingArchive(directory: root.appendingPathComponent("Meetings"))
         let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
         let id = UUID(uuidString: "5F5B7D79-DC2B-4BCA-80C9-87DAB53E51A4")!
+        let recoveryID = UUID(uuidString: "A4A0A6F1-68CF-4A70-9B5E-1EBB96A46D6D")!
+        if CommandLine.arguments.contains("--add-recovery-fixture") {
+            if try await archive.list().records.contains(where: { $0.id == recoveryID }) {
+                print("Recovery QA fixture already exists; preserved edits.")
+                return
+            }
+            var recovery = MeetingRecord(id: recoveryID, title: "隔离恢复 · 未完成会议", mode: .online)
+            recovery.startedAt = Date().addingTimeInterval(-20)
+            recovery.phase = .recording
+            recovery.failureMessage = "隔离恢复数据：会议在收尾前中断；不代表真实录音故障。"
+            let speaker = SpeakerIdentity(id: "recovery-speaker", name: "说话人 1")
+            recovery.utterances = [Utterance(text: "这段内容应该可以恢复。", start: 0, end: 4, source: .microphone, speaker: speaker)]
+            try await archive.save(recovery)
+            let samples = (0..<64_000).map { Float(sin(Double($0) * 2 * .pi * 330 / 16_000) * 0.03) }
+            try await archive.appendAudio(samples, source: .microphone, at: 0, to: recoveryID)
+            print("Added an interrupted recovery fixture to the isolated QA archive.")
+            return
+        }
         if try await archive.list().records.contains(where: { $0.id == id }) {
             if CommandLine.arguments.contains("--restore-explicit-scope") {
                 var state = try await archive.loadAssistant(for: id)

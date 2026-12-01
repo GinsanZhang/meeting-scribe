@@ -17,7 +17,7 @@
 | A-11 说话人关联 | `linkingAMeetingSpeakerUpdatesOnlyThatGroupAndCanBeUndoneAfterRestart`；隔离 QA 已验证会议范围关联/撤销 | 行为/隔离 UI 已覆盖 | 真人语音与真实跨音源身份 |
 | A-12 依据与原声核对 | `anEvidenceExcerptHighlightsTheExactSupportingClauseWithContext`、`anEvidenceExcerptFallsBackToTheFullSourceWhenThereIsNoVerbatimMatch`；隔离 QA 已验证当前会议与归档问答/建议沿用同一依据面板 | 行为/隔离 UI 已覆盖 | 文件替换/移除后的全路径复测 |
 | A-13 修订保护 | `anEditedMinuteKeepsItsTextUntilTheUserAcceptsAnUpdate`、`changingATaskOwnerAndDueDateKeepsThePreviousFieldsAfterReopening`、`aLateDiskSaveCannotOverwriteANewerUserRevision` | 行为已覆盖 | 原生键盘焦点和更多保存失败路径 |
-| A-14 保存、归档、恢复 | `minutesAndUserEditsSurviveReopeningTheLocalArchive`、`interruptedMeetingRecoveryPreservesUntranscribedAudio`、`preparingToQuitStopsCaptureAndSavesARecoverableDraftWithoutWaitingForInference` | 行为/部分隔离 UI 已覆盖 | 真实意外退出/断电与完整 UI 路径 |
+| A-14 保存、归档、恢复 | `minutesAndUserEditsSurviveReopeningTheLocalArchive`、`interruptedMeetingRecoveryPreservesUntranscribedAudio`、`preparingToQuitStopsCaptureAndSavesARecoverableDraftWithoutWaitingForInference`；隔离 QA 已验证未完成会议提示、恢复记录、待审阅和保存归档入口 | 行为/隔离 UI 已覆盖 | 真实意外退出/断电与完整 UI 路径 |
 | A-15 知识收录与删除 | `addingMeetingMinutesToKnowledgeRequiresExplicitlyConfirmedNotes`、`deletingOneMeetingIsRecoverableAndLeavesOtherMeetingsUntouched`、`permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings` | 行为已覆盖 | 全量 UI 删除影响复核 |
 | A-16 静音、缺失、音源中断 | `silentRecordingDoesNotProduceInventedSpeech`、`aSystemAudioInterruptionIsSavedWhileMicrophoneRecordingContinues`、`anUnavailableLocalAssistantGivesARecoverableMessage` | 合成行为已覆盖 | 真实音源中断和设备权限 |
 | A-17 状态、动效、键盘 | `ContentView`/`SecretaryCompanion` 已接入状态和减少动态效果；隔离 QA 已见秘书、准备和详情状态，并验证 Cmd-N 新建会议、Cmd-S 保存归档；Tab 可进入秘书提问输入框，设置页显示系统动效状态；归档详情展示秘书问答与建议 | 隔离 UI 已覆盖主要快捷键及部分焦点路径 | 完整键盘焦点顺序、实际系统减少动态效果开关人工复测 |
