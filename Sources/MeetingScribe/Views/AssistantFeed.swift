@@ -128,3 +128,89 @@ struct AssistantFeed: View {
         question = ""
     }
 }
+
+/// Read-only assistant history shown beside an archived meeting. Live controls
+/// stay in `AssistantFeed`; reopening a meeting must still expose what the
+/// secretary noticed and answered without starting new inference.
+struct ArchivedAssistantSummary: View {
+    let state: AssistantState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let contextNote = state.contextNote, !contextNote.isEmpty {
+                Text(contextNote).font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(state.conversation) { answer in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("你问 · \(answer.question)")
+                        .font(.callout.weight(.semibold))
+                    Text(answer.text.isEmpty ? "尚未生成答案" : answer.text)
+                        .font(.callout)
+                        .textSelection(.enabled)
+                    Text(answerStatusLabel(answer.status))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("会中问答：\(answer.question)。\(answer.text.isEmpty ? "尚未生成答案" : answer.text)。状态：\(answerStatusLabel(answer.status))")
+            }
+            ForEach(state.assistance) { card in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(assistanceKindLabel(card.kind))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.teal)
+                        Spacer()
+                        Text(assistanceStatusLabel(card.status))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(card.question).font(.callout.weight(.semibold))
+                    Text(card.text).font(.callout).textSelection(.enabled)
+                    if card.isDismissed || card.isAsked {
+                        Text([card.isDismissed ? "已忽略" : nil, card.isAsked ? "已问，尚待回答" : nil].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(assistanceKindLabel(card.kind))：\(card.question)。\(card.text)。状态：\(assistanceStatusLabel(card.status))")
+            }
+        }
+    }
+
+    private func assistanceKindLabel(_ kind: AssistanceKind) -> String {
+        switch kind {
+        case .question: "会议问题"
+        case .reminder: "提醒"
+        case .followUp: "建议追问"
+        }
+    }
+
+    private func assistanceStatusLabel(_ status: AssistanceStatus) -> String {
+        switch status {
+        case .preparing: "正在准备"
+        case .ready: "已就绪"
+        case .insufficientEvidence: "依据不足"
+        case .resolved: "现场已回答"
+        case .stale: "需要更新"
+        case .failed: "准备失败"
+        }
+    }
+
+    private func answerStatusLabel(_ status: AnswerStatus) -> String {
+        switch status {
+        case .preparing: "正在准备"
+        case .ready: "已就绪"
+        case .insufficientEvidence: "依据不足"
+        case .failed: "请求失败"
+        case .cancelled: "已取消"
+        case .stale: "需要更新"
+        }
+    }
+}

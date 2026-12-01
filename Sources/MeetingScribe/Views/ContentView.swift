@@ -382,7 +382,9 @@ struct ContentView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("会议记录").font(.system(size: 23, weight: .semibold))
-                TextField("搜索名称、转录或纪要", text: $session.historyQuery).textFieldStyle(.roundedBorder)
+                TextField("搜索名称、转录、纪要或秘书问答", text: $session.historyQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("搜索会议记录")
                 Picker("时间", selection: $historyPeriod) {
                     Text("全部时间").tag(0); Text("最近 7 天").tag(7); Text("最近 30 天").tag(30)
                 }.onChange(of: historyPeriod) { _, days in
@@ -445,6 +447,10 @@ struct ContentView: View {
                     if !session.openedAssistantState.notes.isEmpty {
                         Text("会议纪要").font(.system(size: 18, weight: .semibold))
                         MinutesPane(session: session, record: record, state: session.openedAssistantState).frame(maxHeight: 240)
+                    }
+                    if !session.openedAssistantState.conversation.isEmpty || !session.openedAssistantState.assistance.isEmpty {
+                        Text("秘书问答与建议").font(.system(size: 18, weight: .semibold))
+                        ArchivedAssistantSummary(state: session.openedAssistantState)
                     }
                     HStack {
                         Text("逐字稿与录音").font(.system(size: 18, weight: .semibold))
