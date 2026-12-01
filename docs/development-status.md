@@ -22,6 +22,7 @@
 - 正式应用端口 11434 未由本任务改动；官方 Ollama 在本机测试端口 19144 运行，qwen2.5:7b 已完成真实合成用例推理，存在已记录的字段及语义质量问题，正在修正。真实 Whisper base 已修正语言、日期与重复片段，仍有中文错字；高精度模型当前合成样例保留五段、关键用词与日期正确，不代表总体识别质量通过。详细证据见 [执行验证记录](validation-results.md)。云端端点协议使用测试专用数据验证，未发送用户会议。
 - 默认新数据目录为 `Application Support/com.meeting-scribe.app/Meetings`，避免与已有不同格式的 `MeetingScribe/Meetings` 混用；旧文件未迁移、修改或删除。
 - 模型准备失败现在会将已知的 WhisperKit “Model not found” 内部异常转换为中文可操作提示，并对旧记录的历史失败文案做同样的展示转换；该边界由 `aMissingTranscriptionModelProducesAnActionableSavedFailure` 覆盖。
+- 最新隔离原生 QA 已复测准备页、设置页、合成会议详情、音频缺失提示、说话人关联/撤销、归档菜单和空回收站；只操作隔离合成数据，未请求真实录音权限。完整 A01–A22 仍不能由这轮局部 UI 路径代替。
 
 ## 需求追踪
 
