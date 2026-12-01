@@ -906,13 +906,27 @@ public actor MeetingAssistant {
                 let knowledgeCitationRequired = !knowledge.isEmpty && Self.requiresKnowledgeCitation(for: card.question)
                 let missingKnowledgeConditions = knowledgeCitationRequired
                     ? Self.missingKnowledgeConditions(in: answer.text, sources: knowledge.map(\.text)) : []
+                let missingKnowledgeCitation = answer.status == .ready && knowledgeCitationRequired && answer.passageIDs.isEmpty
+                let unsupportedKnowledgeConclusion = answer.status == .ready && knowledgeCitationRequired
+                    && Self.hasUnverifiedKnowledgeConclusion(answer.text, question: card.question)
+                let unresolvedKnowledgeConditions = answer.status == .ready && knowledgeCitationRequired
+                    && Self.leavesKnowledgeConditionsUnresolved(answer.text)
+                let missingTimelineFacts = Self.missingTimelineFacts(for: card.question, answer: answer.text, evidence: meeting.utterances)
                 let supported = referencesValid && topicMatches && missingKnowledgeConditions.isEmpty
+                    && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion
+                    && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
                     && (!answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty)
                 let explainsMissing = referencesValid && answer.status == .insufficientEvidence
                 state.assistance[index].text = !topicMatches
                     ? Self.missingTopicExplanation(for: card.question)
+                    : missingKnowledgeCitation
+                    ? "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
+                    : unsupportedKnowledgeConclusion
+                    ? "当前资料与现场原话不足以直接下结论；以下内容仅作待核对的候选解读：\n\(answer.text)"
                     : !missingKnowledgeConditions.isEmpty
                     ? Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
+                    : !missingTimelineFacts.isEmpty
+                    ? answer.text + "\n相关会议原话（请核对）：\n" + missingTimelineFacts.prefix(2).joined(separator: "\n")
                     : (supported || explainsMissing ? answer.text : "缺少可核对的来源，请补充资料或确认现场信息。")
                 state.assistance[index].status = supported && answer.status == .ready ? .ready : .insufficientEvidence
                 if !currentKnowledge { state.assistance[index].status = .stale }
