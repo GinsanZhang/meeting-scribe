@@ -10,6 +10,26 @@ import MeetingScribeCore
         let id = UUID(uuidString: "5F5B7D79-DC2B-4BCA-80C9-87DAB53E51A4")!
         let recoveryID = UUID(uuidString: "A4A0A6F1-68CF-4A70-9B5E-1EBB96A46D6D")!
         let cleanedID = UUID(uuidString: "D2B8A0AF-4D25-4D02-9F7B-1DF9C5EACB78")!
+        let expiredID = UUID(uuidString: "F3CF7F67-00B3-4C7B-BF5A-3BF3F33DAE9B")!
+        if CommandLine.arguments.contains("--add-expired-audio-fixture") {
+            if try await archive.list().records.contains(where: { $0.id == expiredID }) {
+                print("Expired-audio QA fixture already exists; preserved edits.")
+                return
+            }
+            let now = Date()
+            var expired = MeetingRecord(id: expiredID, title: "隔离到期 · 自动清理", mode: .online)
+            expired.startedAt = now.addingTimeInterval(-31 * 24 * 60 * 60)
+            expired.endedAt = now.addingTimeInterval(-30 * 24 * 60 * 60)
+            expired.phase = .archived
+            expired.failureMessage = "隔离到期数据：用于验证归档后保留周期。"
+            expired.utterances = [Utterance(text: "超过保留周期的录音仍保留文字。", start: 0, end: 4, source: .microphone, speaker: SpeakerIdentity(id: "expired-speaker", name: "说话人 1"))]
+            try await archive.save(expired)
+            let samples = (0..<64_000).map { Float(sin(Double($0) * 2 * .pi * 330 / 16_000) * 0.03) }
+            try await archive.appendAudio(samples, source: .microphone, at: 0, to: expiredID)
+            try await archive.setRetentionPolicy(.days(7))
+            print("Added an expired-audio fixture and set isolated retention to 7 days.")
+            return
+        }
         if CommandLine.arguments.contains("--add-cleaned-audio-fixture") {
             if try await archive.list().records.contains(where: { $0.id == cleanedID }) {
                 print("Cleaned-audio QA fixture already exists; preserved edits.")
