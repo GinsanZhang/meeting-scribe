@@ -301,6 +301,12 @@ public actor MeetingAssistant {
                     restored.assistance[index].status = .stale; restored.revision += 1
                 }
             }
+            for index in restored.assistance.indices where restored.assistance[index].kind == .question && restored.assistance[index].status == .resolved {
+                guard !Self.meetingHasAnswer(question: restored.assistance[index].question, utteranceIDs: restored.assistance[index].utteranceIDs, in: initialMeeting) else { continue }
+                restored.assistance[index].status = .insufficientEvidence
+                restored.assistance[index].text = "会议中尚未听到对该问题的明确回答；以下内容仅供待核对：\n\(restored.assistance[index].text)"
+                restored.revision += 1
+            }
             for index in restored.conversation.indices where restored.conversation[index].status == .ready && !restored.conversation[index].utteranceIDs.isEmpty {
                 let pins = restored.conversation[index].sourceTexts
                 if pins == nil || restored.conversation[index].utteranceIDs.contains(where: { current[$0] == nil || current[$0] != pins?[$0] }) {
@@ -558,6 +564,12 @@ public actor MeetingAssistant {
     public func observe(_ meeting: MeetingRecord, forceRefresh: Bool = false) async {
         sourceRevision += 1
         latestSpeech = Dictionary(meeting.utterances.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+        for index in state.assistance.indices where state.assistance[index].kind == .question && state.assistance[index].status == .resolved {
+            guard !Self.meetingHasAnswer(question: state.assistance[index].question, utteranceIDs: state.assistance[index].utteranceIDs, in: meeting) else { continue }
+            state.assistance[index].status = .insufficientEvidence
+            state.assistance[index].text = "会议中尚未听到对该问题的明确回答；以下内容仅供待核对：\n\(state.assistance[index].text)"
+            state.revision += 1
+        }
         for index in state.notes.indices {
             if let sources = state.notes[index].sourceTexts,
                sources.contains(where: { latestSpeech[$0.key] != $0.value }) {
@@ -676,6 +688,8 @@ public actor MeetingAssistant {
                     && knowledgeCitationRequired && Self.hasUnverifiedKnowledgeConclusion(proposal.text, question: proposal.question)
                 let missingTimelineFacts = proposal.kind == .question
                     ? Self.missingTimelineFacts(for: proposal.question, answer: proposal.text, evidence: meeting.utterances) : []
+                let unresolvedMeetingQuestion = proposal.kind == .question && proposal.status == .resolved
+                    && !Self.meetingHasAnswer(question: proposal.question, utteranceIDs: proposal.utteranceIDs, in: meeting)
                 let lacksAnswer = proposal.kind == .question && (proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || Self.questionKey(proposal.text) == Self.questionKey(proposal.question))
                 let cardText: String
@@ -688,6 +702,8 @@ public actor MeetingAssistant {
                     cardText = "当前资料与现场原话不足以直接下结论；以下内容仅作待核对的候选解读：\n\(proposal.text)" + appendix
                 } else if !missingKnowledgeConditions.isEmpty {
                     cardText = Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
+                } else if unresolvedMeetingQuestion {
+                    cardText = "会议中尚未听到对该问题的明确回答；以下内容仅供待核对：\n" + proposal.text
                 } else if !missingTimelineFacts.isEmpty {
                     cardText = proposal.text + "\n相关会议原话（请核对）：\n" + missingTimelineFacts.prefix(2).joined(separator: "\n")
                 } else {
@@ -696,7 +712,7 @@ public actor MeetingAssistant {
                 let card = AssistanceCard(
                     id: UUID(), kind: proposal.kind, question: proposal.question,
                     text: cardText,
-                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion && missingTimelineFacts.isEmpty ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
+                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion && !unresolvedMeetingQuestion && missingTimelineFacts.isEmpty ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
                     utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
                     priority: proposal.priority,
                     knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },
@@ -742,6 +758,22 @@ public actor MeetingAssistant {
 
     private static func questionKey(_ text: String) -> String {
         text.lowercased().components(separatedBy: .punctuationCharacters.union(.whitespacesAndNewlines)).joined()
+    }
+
+    /// A model may call a question `resolved` even when the meeting only
+    /// contains the question itself. Treat that status as trustworthy only if
+    /// the cited meeting evidence also contains a later, non-question utterance.
+    /// Keeping this conservative prevents a candidate answer from being shown
+    /// as a fact that the participants have already settled.
+    private static func meetingHasAnswer(question: String, utteranceIDs: [UUID], in meeting: MeetingRecord) -> Bool {
+        let cited = Set(utteranceIDs)
+        let questionIndex = meeting.utterances.lastIndex { utterance in
+            cited.contains(utterance.id) && (isExplicitQuestion(utterance.text) || questionKey(utterance.text) == questionKey(question))
+        }
+        guard let questionIndex else { return false }
+        return meeting.utterances[(questionIndex + 1)...].contains { utterance in
+            cited.contains(utterance.id) && !isQuestionOnly(utterance.text)
+        }
     }
 
     /// A constrained JSON response can still be semantically off-topic. Keep

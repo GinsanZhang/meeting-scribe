@@ -63,7 +63,8 @@ import Darwin
         let missing = await assistant.snapshot()
         try encoder.encode(missing).write(to: root.appendingPathComponent("03-missing-evidence.json"), options: .atomic)
         if missing.conversation.last?.status != .insufficientEvidence { failures.append("缺少金额依据的问答未返回依据不足状态") }
-        if let answer = missing.conversation.last, !["金额", "报价", "费用"].contains(where: { answer.text.contains($0) }) {
+        if let answer = missing.conversation.last,
+           !["金额", "报价", "费用", "收费", "成本", "价格", "amount", "fee", "cost", "price"].contains(where: { answer.text.localizedCaseInsensitiveContains($0) }) {
             failures.append("金额问题的回答偏离了当前问题")
         }
         print("Missing evidence completed"); fflush(stdout)

@@ -438,6 +438,66 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(card.text.contains("十二月七日"))
 }
 
+@Test func anAutomaticQuestionCannotMarkAnUnansweredQuestionResolved() async throws {
+    var meeting = MeetingRecord(title: "未回答问题状态护栏", mode: .online)
+    let question = Utterance(text: "按照验收条款，十二月四日能验收吗？", start: 0, end: 3, source: .system, speaker: .remote)
+    meeting.utterances = [question]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(
+            kind: .question,
+            question: question.text,
+            text: "十二月四日可以验收，但仍需核对测试结果和客户确认。",
+            status: .resolved,
+            utteranceIDs: [question.id]
+        )
+    ])))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first { $0.kind == .question })
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.text.contains("尚未听到") || card.text.contains("待核对"))
+}
+
+@Test func reopeningAnUnansweredResolvedQuestionDowngradesItsPersistedStatus() async throws {
+    var meeting = MeetingRecord(title: "重开时保护问题状态", mode: .online)
+    let question = Utterance(text: "周五能发布吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [question]
+    let cardID = UUID()
+    let cardJSON = """
+    {"id":"\(cardID.uuidString)","kind":"question","question":"\(question.text)","text":"周五可以发布。","status":"resolved","utteranceIDs":["\(question.id.uuidString)"]}
+    """
+    let card = try JSONDecoder().decode(AssistanceCard.self, from: Data(cardJSON.utf8))
+    var saved = AssistantState()
+    saved.assistance = [card]
+
+    let reopened = MeetingAssistant(model: UnavailableAssistantModel(), initialState: saved, initialMeeting: meeting)
+    let restored = try #require(await reopened.snapshot().assistance.first)
+    #expect(restored.status == .insufficientEvidence)
+    #expect(restored.text.contains("尚未听到") || restored.text.contains("待核对"))
+}
+
+@Test func anAutomaticQuestionWithACitedLaterAnswerMayRemainResolved() async throws {
+    var meeting = MeetingRecord(title: "现场回答状态", mode: .online)
+    let question = Utterance(text: "周五能发布吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    let answer = Utterance(text: "可以，测试已经通过，周五发布。", start: 2, end: 4, source: .microphone, speaker: .you)
+    meeting.utterances = [question, answer]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(
+            kind: .question,
+            question: question.text,
+            text: "现场已回答：周五可以发布。",
+            status: .resolved,
+            utteranceIDs: [question.id, answer.id]
+        )
+    ])))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first { $0.kind == .question })
+    #expect(card.status == .resolved)
+}
+
 @Test func aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

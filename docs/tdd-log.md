@@ -444,3 +444,13 @@
 | `anAutomaticQuestionCannotHideKnownTimelineFactsFromItsAnswer` | 实时自动问题回答可能遗漏会议中已经出现的关键日期，仍显示 ready | 自动问题在进入 ready 前核对相关日期，并把遗漏的会议原话带入“请核对”提示 |
 
 本轮按红→绿完成；核心回归增至 **161/161**。真实模型的时间线覆盖仍需固定数据集人工复核。
+
+## 自动问题未回答状态护栏（164）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `anAutomaticQuestionCannotMarkAnUnansweredQuestionResolved` | 本地 `qwen2.5:7b` 将只有提问、没有后续回答的会议问题标成 `resolved`，界面会误显示为现场已回答 | 领域层要求 `resolved` 必须有同一问题之后、且被引用的非问题发言；否则降为 `insufficientEvidence`，并明确提示尚未听到回答 |
+| `reopeningAnUnansweredResolvedQuestionDowngradesItsPersistedStatus` | 旧归档中已保存的错误 `resolved` 状态在重开时仍可能直接展示 | 初始化归档状态时复用同一检查，重开前降级并保留候选文本供核对 |
+| `anAutomaticQuestionWithACitedLaterAnswerMayRemainResolved` | 过度收紧护栏可能把确有后续回答的问题也降级 | 只有问题之后存在被引用的非问题发言时，`resolved` 才会保留 |
+
+本轮按红→绿完成；完整核心回归增至 **164/164**。同日隔离 `qwen2.5:7b` 四类合成夹具通过限定检查；夹具仅证明固定数据集的安全边界，不替代真实会议语义、延迟和 A01–A22 人工验收。金额夹具检查同步覆盖“收费/成本/价格”等同义词，避免把有效的费用缺口说明误判为偏题。
