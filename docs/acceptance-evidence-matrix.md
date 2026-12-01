@@ -20,7 +20,7 @@
 | A-14 保存、归档、恢复 | `minutesAndUserEditsSurviveReopeningTheLocalArchive`、`interruptedMeetingRecoveryPreservesUntranscribedAudio`、`preparingToQuitStopsCaptureAndSavesARecoverableDraftWithoutWaitingForInference` | 行为/部分隔离 UI 已覆盖 | 真实意外退出/断电与完整 UI 路径 |
 | A-15 知识收录与删除 | `addingMeetingMinutesToKnowledgeRequiresExplicitlyConfirmedNotes`、`deletingOneMeetingIsRecoverableAndLeavesOtherMeetingsUntouched`、`permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings` | 行为已覆盖 | 全量 UI 删除影响复核 |
 | A-16 静音、缺失、音源中断 | `silentRecordingDoesNotProduceInventedSpeech`、`aSystemAudioInterruptionIsSavedWhileMicrophoneRecordingContinues`、`anUnavailableLocalAssistantGivesARecoverableMessage` | 合成行为已覆盖 | 真实音源中断和设备权限 |
-| A-17 状态、动效、键盘 | `ContentView`/`SecretaryCompanion` 已接入状态和减少动态效果；隔离 QA 已见秘书、准备和详情状态 | 部分隔离 UI 已覆盖 | 完整键盘焦点、减少动态效果人工复测 |
+| A-17 状态、动效、键盘 | `ContentView`/`SecretaryCompanion` 已接入状态和减少动态效果；隔离 QA 已见秘书、准备和详情状态，并验证 Cmd-N 新建会议、Cmd-S 保存归档 | 隔离 UI 已覆盖主要快捷键 | 完整键盘焦点、减少动态效果人工复测 |
 | A-18 本地/云端辅助设置 | `theSelectedCloudModelUsesItsEndpointAndBearerKey`；隔离 QA 已验证服务/模型设置与本地处理说明 | 行为/隔离 UI 已覆盖 | 真实服务失败降级和发送范围复核 |
 | A-19 声纹记忆 | `rememberedVoicesReturnOnlyUnconfirmedCandidatesAndForgettingStopsFutureMatches`、`unsuitableVoiceReferencesAreRejectedWithoutSavingAMemory` | 合成行为已覆盖 | 真人声纹阈值与中文质量 |
 | A-20 混合分组拆分 | `aMixedSpeakerGroupCanBeSplitBySelectingSpecificUtterances` | 行为已覆盖 | 真实多人重叠片段 |
