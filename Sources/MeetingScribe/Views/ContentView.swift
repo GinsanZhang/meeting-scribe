@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var historyPeriod = 0
     @State private var companionEvent = UUID()
     @State private var companionActivity: SecretaryActivity?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKey.meetingMode) private var modeRaw = MeetingMode.online.rawValue
 
     var body: some View {
@@ -58,7 +59,7 @@ struct ContentView: View {
                 }.font(.callout).padding(12).background(.orange.opacity(0.1))
             }
             if session.playingClip != nil {
-                TimelineView(.animation(minimumInterval: 0.2)) { _ in
+                TimelineView(.animation(minimumInterval: 0.2, paused: reduceMotion)) { _ in
                     HStack(spacing: 12) {
                         Label(session.currentPlaybackCaption, systemImage: "waveform")
                         Text("\(formatTime(session.playbackTime)) / \(formatTime(session.playbackDuration))").monospacedDigit().foregroundStyle(.secondary)
@@ -329,14 +330,14 @@ struct ContentView: View {
                 Text(session.status).font(.caption).foregroundStyle(.secondary)
                 if session.isRecording {
                     Button(session.isFinishing ? "正在收尾…" : "停止录制", systemImage: "stop.fill") { session.stop() }
-                        .buttonStyle(.bordered).disabled(session.isFinishing)
+                        .buttonStyle(.bordered).disabled(session.isFinishing).keyboardShortcut("s", modifiers: .command)
                 } else if record.phase == .review {
                     Picker("归档项目", selection: $session.selectedProjectID) {
                         Text("不关联项目").tag(nil as UUID?)
                         ForEach(session.knowledgeProjects) { project in Text(project.name).tag(Optional(project.id)) }
                     }.frame(maxWidth: 200)
                     Button("保存归档", systemImage: "checkmark") { Task { await session.archiveMeeting(record.id) } }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: .command)
                 }
                 if [.review, .archived].contains(record.phase) { ArchiveActions(session: session, record: record) }
             }
@@ -417,7 +418,7 @@ struct ContentView: View {
                         }
                         if [.review, .archived].contains(record.phase) { ArchiveActions(session: session, record: record) }
                         if record.phase == .review {
-                            Button("保存归档") { Task { await session.archiveMeeting(record.id) } }.buttonStyle(.borderedProminent)
+                            Button("保存归档") { Task { await session.archiveMeeting(record.id) } }.buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: .command)
                         } else if record.phase == .archived {
                             Label("已归档", systemImage: "checkmark.circle").foregroundStyle(MeetingTheme.teal)
                         }

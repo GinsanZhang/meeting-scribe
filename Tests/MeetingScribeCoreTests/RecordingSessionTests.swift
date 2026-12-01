@@ -368,7 +368,7 @@ private actor MarkedWordsRecognizer: SpeechRecognizing {
     let sizes = await model.inputSizes
     #expect(sizes.count <= 7)
     #expect(sizes.allSatisfy { $0 <= 480_000 })
-    #expect(sizes.reduce(0, +) <= 180 * 16_000)
+    #expect(sizes.reduce(0, +) <= 180 * 16_000, "实际输入帧数：\(sizes)")
     let fullAudio = Utterance(text: "完整原音", start: 0, end: 120, source: .microphone, speaker: .you)
     #expect(try await archive.audioSamples(for: fullAudio, in: stopped.id).count == 1_920_000)
     #expect(stopped.phase == .review)

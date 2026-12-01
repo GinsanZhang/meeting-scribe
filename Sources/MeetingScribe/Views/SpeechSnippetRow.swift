@@ -6,6 +6,7 @@ struct SpeechSnippetRow: View {
     let utterance: Utterance
     let meetingID: UUID
     var allowsAssociation = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var linking = false
     private var clipKey: SpeechClipKey { SpeechClipKey(utterance, in: meetingID) }
 
@@ -48,7 +49,7 @@ struct SpeechSnippetRow: View {
     }
 
     private var player: some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: !selected)) { _ in
+        TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion || !selected)) { _ in
             let duration = max(0.01, utterance.end - utterance.start)
             let progress = selected ? min(1, session.playbackTime / duration) : 0
             HStack(spacing: 7) {
@@ -105,6 +106,7 @@ struct TranscriptPane: View {
     @ObservedObject var session: MeetingSession
     let record: MeetingRecord
     var autoFollow = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followingLatest = true
 
     var body: some View {
@@ -133,7 +135,8 @@ struct TranscriptPane: View {
                     if autoFollow && !followingLatest {
                         Button("回到最新", systemImage: "arrow.down") {
                             followingLatest = true
-                            withAnimation { scroll.scrollTo("latest", anchor: .bottom) }
+                            if reduceMotion { scroll.scrollTo("latest", anchor: .bottom) }
+                            else { withAnimation { scroll.scrollTo("latest", anchor: .bottom) } }
                         }
                         .buttonStyle(.bordered).padding(12)
                     }
