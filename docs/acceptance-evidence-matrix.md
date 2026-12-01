@@ -9,8 +9,8 @@
 | A-03 双音源、重叠与窗口 | `overlappingMicrophoneAndRemoteSpeechAreBothKept`、`overlappingRecognitionWindowsDoNotRepeatTheSameSpeech`、`longerAudioContextRevisesEarlierSpeechWithoutChangingItsIdentityOrRepeatingIt` | 合成行为已覆盖 | 真实双音源时间对齐与长会资源 |
 | A-04 录制中回听 | `utteranceAudioIsRecoveredFromTheCorrectSourceAndTimeRange`、`aSpeechSnippetProducesAnAudioFileTheMacPlayerCanRead`；隔离 QA 已验证播放/暂停/切换 | 隔离 QA 已覆盖 | 真实录制同时回放、声学回声 |
 | A-05 自主纪要 | `stableSpeechAutomaticallyProducesStructuredMinutes`、`emptyMeetingsDoNotInventMinutesOrContactTheModel`、`aFocusedQuestionKeepsRelevantConfirmedNotesWithinBudgetAndDisclosesTheReducedContext` | 合成行为已覆盖 | 真实模型语义、延迟和提示频率 |
-| A-06 自动问题与回答 | `aMeetingQuestionGetsAnAnswerWithoutManualInput`、`aNewMeetingQuestionGetsAFocusedEvidenceCheckBeforeItsAnswerIsShownReady`、`aFocusedAutomaticQuestionWithoutKnowledgeCitationCannotBeShownReady` | 合成行为已覆盖 | 真实会议中的 UI 时序与模型质量 |
-| A-07 缺失/冲突依据 | `aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady`、`aFocusedAutomaticQuestionWithoutKnowledgeCitationCannotBeShownReady`、`conflictingKnowledgeSourcesExplicitlyMissingPriorityCannotSelectOneVersion`、`anAnswerThatAddressesADifferentAmountQuestionCannotBeShownAsReady` | 合成行为已覆盖 | 更多真实问题变体与人工语义复核 |
+| A-06 自动问题与回答 | `aMeetingQuestionGetsAnAnswerWithoutManualInput`、`aNewMeetingQuestionGetsAFocusedEvidenceCheckBeforeItsAnswerIsShownReady`、`aFocusedAutomaticQuestionWithoutKnowledgeCitationCannotBeShownReady`、`aFocusedAutomaticQuestionWithAnUnverifiedKnowledgeConclusionCannotBeShownReady` | 合成行为已覆盖 | 真实会议中的 UI 时序与模型质量 |
+| A-07 缺失/冲突依据 | `aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady`、`aFocusedAutomaticQuestionWithoutKnowledgeCitationCannotBeShownReady`、`aFocusedAutomaticQuestionWithAnUnverifiedKnowledgeConclusionCannotBeShownReady`、`conflictingKnowledgeSourcesExplicitlyMissingPriorityCannotSelectOneVersion`、`anAnswerThatAddressesADifferentAmountQuestionCannotBeShownAsReady` | 合成行为已覆盖 | 更多真实问题变体与人工语义复核 |
 | A-08 提醒、忽略、降低打扰 | `ignoredAdviceStaysIgnoredAndPauseStillAllowsMinutes`、`markingAFollowUpAsAskedDoesNotResolveIt`、`importantAssistanceKeepsPriorityForPresentationAndPersistence` | 行为已覆盖 | 原生提示频率和完整操作路径 |
 | A-09 手动问答 | `aNewManualQuestionCancelsTheOlderAnswerWithoutLosingContext`、`reopeningAnInterruptedManualAnswerOffersRetryWithoutPretendingTheOldRequestIsRunning`；隔离 QA 已验证当前会议与归档详情的手动问答展示及依据入口 | 行为/隔离 UI 已覆盖 | 完整输入、取消/重试操作与真实服务延迟 |
 | A-10 知识范围 | `importedKnowledgeCanBeSearchedOnlyWithinTheSelectedScopeAfterRestart`、`aFailedImportIsVisibleAndCanBeRetriedWithoutBeingSearchableEarly`；隔离 QA 已验证资料勾选 | 行为/隔离 UI 已覆盖 | 大规模资料检索与完整导入路径 |
@@ -29,6 +29,6 @@
 
 ## 当前发布判断
 
-- 核心行为回归：**158/158**；正式 Release 构建与签名通过。
+- 核心行为回归：**159/159**；正式 Release 构建与签名通过。
 - 已覆盖项可以作为 Stage 1 开发完成证据，但不能替代真实麦克风、真实系统音频、真人声纹、长会议性能和真实模型语义验收。
 - 第二阶段真实参会不在本矩阵，也不计入第一阶段发布判断。

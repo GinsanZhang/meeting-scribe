@@ -985,6 +985,42 @@ private struct MissingAutomaticCitationModel: AssistantGenerating {
     }
 }
 
+@Test func aFocusedAutomaticQuestionWithAnUnverifiedKnowledgeConclusionCannotBeShownReady() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收条款.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let passage = try #require(try await library.search("按照验收条款，周五能验收吗？", scope: KnowledgeScope(documentIDs: [document.id])).first)
+    var meeting = MeetingRecord(title: "自动补查结论护栏", mode: .online)
+    let question = Utterance(text: "按照验收条款，周五能验收吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [question]
+    let assistant = MeetingAssistant(model: UnverifiedAutomaticConclusionModel(passageID: passage.id), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first { $0.kind == .question })
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.knowledge.isEmpty == false)
+    #expect(card.text.contains("待核对"))
+}
+
+private struct UnverifiedAutomaticConclusionModel: AssistantGenerating {
+    let passageID: UUID
+
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput {
+        guard let selected = context.meeting.utterances.first else { return AssistantOutput() }
+        if context.question == nil { return AssistantOutput() }
+        return AssistantOutput(answer: AnswerProposal(
+            text: "根据验收条款，周五可以验收，测试通过并取得客户书面确认。",
+            utteranceIDs: [selected.id], status: .ready, passageIDs: [passageID]
+        ))
+    }
+}
+
 private struct KnowledgeAdviceModel: AssistantGenerating {
     func generate(_ context: AssistantContext) async throws -> AssistantOutput {
         AssistantOutput(assistance: [AssistanceProposal(kind: .question, question: "周五上线吗？", text: context.knowledge.first?.text ?? "缺少资料", status: .ready, utteranceIDs: context.meeting.utterances.map(\.id), passageIDs: context.knowledge.map(\.id))])

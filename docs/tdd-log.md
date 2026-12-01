@@ -420,3 +420,11 @@
 | `aFocusedAutomaticQuestionWithoutKnowledgeCitationCannotBeShownReady` | 通用纪要未返回答案、进入单条自动问题补查时，模型即使没有携带所选资料引用，也可能被标为 ready | 补查分支与主回答分支统一检查资料引用、未核实结论、未解决前提和会议时间线；缺少依据时降级为依据不足并给出可操作提示 |
 
 本轮按红→绿完成；核心回归增至 **158/158**。该修复只收紧自动问题安全边界，不改变会议记录或原始引用；真实模型语义和设备验收仍需按 A-06/A-07 执行。
+
+## 自动问题补查的未经核实结论护栏（159）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `aFocusedAutomaticQuestionWithAnUnverifiedKnowledgeConclusionCannotBeShownReady` | focused 补查携带资料引用但把条件性结论写成确定结论时，可能直接显示 ready | 补查分支识别未核实的资料结论，降级为依据不足并保留引用供用户核对 |
+
+本轮按红→绿完成；核心回归增至 **159/159**。真实模型仍需在固定数据集上做人工语义复核。
