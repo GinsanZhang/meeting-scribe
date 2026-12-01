@@ -50,6 +50,13 @@ public struct MeetingExporter: Sendable {
                 lines.append("- 你问：\(exchange.question)（\(answerStatusLabel(exchange.status))）")
                 let answerText = exchange.text.isEmpty ? "尚未生成答案" : exchange.text
                 lines.append("  秘书：\(answerText)")
+                appendAssistantEvidence(
+                    utteranceIDs: exchange.utteranceIDs,
+                    sourceTexts: exchange.sourceTexts,
+                    knowledge: exchange.knowledge,
+                    record: record,
+                    to: &lines
+                )
                 lines.append("")
             }
             for card in assistant.assistance {
@@ -58,12 +65,41 @@ public struct MeetingExporter: Sendable {
                 let asked = card.isAsked ? " · 已问，尚待回答" : ""
                 lines.append("- \(kind)：\(card.question)（\(assistanceStatusLabel(card.status))\(dismissed)\(asked)）")
                 lines.append("  秘书：\(card.text)")
+                appendAssistantEvidence(
+                    utteranceIDs: card.utteranceIDs,
+                    sourceTexts: card.sourceTexts,
+                    knowledge: card.knowledge,
+                    record: record,
+                    to: &lines
+                )
                 lines.append("")
             }
         }
         lines += ["## 逐字稿", ""]
         lines += record.utterances.map { "[\(timestamp($0.start))] \($0.speaker.name)：\($0.text)" }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    private func appendAssistantEvidence(
+        utteranceIDs: [UUID],
+        sourceTexts: [UUID: String]?,
+        knowledge: [KnowledgePassage],
+        record: MeetingRecord,
+        to lines: inout [String]
+    ) {
+        for id in utteranceIDs {
+            let evidence = record.speechEvidence(for: id, textAtGeneration: sourceTexts?[id])
+            guard let speech = evidence.utterance else {
+                lines.append("  原话依据暂不可读取，请核对原会议。")
+                continue
+            }
+            let label = evidence.status == .current ? "原话依据" : "当时原话（转录已修订）"
+            lines.append("  \(label)：[\(timestamp(speech.start))] \(speech.speaker.name)：\(speech.text)")
+        }
+        for passage in knowledge {
+            let page = passage.page.map { "，第 \($0) 页" } ?? ""
+            lines.append("  资料依据：\(passage.title)（第 \(passage.paragraph) 段\(page)）")
+        }
     }
 
     private func assistanceKindLabel(_ kind: AssistanceKind) -> String {

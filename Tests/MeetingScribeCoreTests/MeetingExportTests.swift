@@ -29,16 +29,29 @@ import MeetingScribeCore
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let record = MeetingRecord(title: "秘书问答导出", mode: .online)
+    var record = MeetingRecord(title: "秘书问答导出", mode: .online)
+    let sourceSpeech = Utterance(text: "客户确认尚未完成", start: 4, end: 5, source: .system, speaker: .remote)
+    record.utterances = [sourceSpeech]
     let conversationID = UUID()
     let assistanceID = UUID()
+    let passageID = UUID()
+    let documentID = UUID()
     let stateJSON: [String: Any] = [
         "conversation": [[
             "id": conversationID.uuidString,
             "question": "客户确认了吗？",
             "text": "目前没有找到客户确认记录。",
             "status": "insufficientEvidence",
-            "utteranceIDs": []
+            "utteranceIDs": [sourceSpeech.id.uuidString],
+            "knowledge": [[
+                "id": passageID.uuidString,
+                "documentID": documentID.uuidString,
+                "version": 1,
+                "title": "验收条款",
+                "text": "测试通过并取得客户书面确认后才可验收。",
+                "paragraph": 2,
+                "page": 3
+            ]]
         ]],
         "assistance": [[
             "id": assistanceID.uuidString,
@@ -59,6 +72,9 @@ import MeetingScribeCore
     #expect(text.contains("## 秘书问答与建议"))
     #expect(text.contains("客户确认了吗？"))
     #expect(text.contains("依据不足"))
+    #expect(text.contains("原话依据："))
+    #expect(text.contains("客户确认尚未完成"))
+    #expect(text.contains("资料依据：验收条款（第 2 段，第 3 页）"))
     #expect(text.contains("是否需要追问客户确认时间？"))
     #expect(text.contains("已就绪"))
 }
