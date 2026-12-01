@@ -3,6 +3,7 @@ import MeetingScribeCore
 
 struct AssistantFeed: View {
     @ObservedObject var session: MeetingSession
+    @Binding var showingControls: Bool
     @State private var question = ""
     @State private var evidence: EvidenceSelection?
 
@@ -11,13 +12,24 @@ struct AssistantFeed: View {
             HStack {
                 Text("问题与建议").font(.system(size: 14, weight: .semibold)).foregroundStyle(.teal)
                 Spacer()
-                Menu {
-                    Toggle("自主纪要", isOn: $session.autonomousMinutesEnabled)
-                    Toggle("自动问题与回答", isOn: $session.automaticQuestionsEnabled)
-                    Toggle("提醒与追问", isOn: $session.remindersEnabled)
-                    Divider()
-                    Toggle("降低打扰", isOn: $session.lessDistraction)
-                } label: { Image(systemName: "slider.horizontal.3") }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("调整自主辅助")
+                Button { showingControls.toggle() } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .buttonStyle(.borderless)
+                .fixedSize()
+                .accessibilityLabel("调整自主辅助")
+                .accessibilityValue(showingControls ? "已展开" : "已收起")
+                .popover(isPresented: $showingControls, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("自主纪要", isOn: $session.autonomousMinutesEnabled)
+                        Toggle("自动问题与回答", isOn: $session.automaticQuestionsEnabled)
+                        Toggle("提醒与追问", isOn: $session.remindersEnabled)
+                        Divider()
+                        Toggle("降低打扰", isOn: $session.lessDistraction)
+                    }
+                    .padding(14)
+                    .frame(width: 220)
+                }
                 Button(session.assistantState.suggestionsPaused ? "恢复建议" : "暂停建议") {
                     Task { await session.setSuggestionsPaused(!session.assistantState.suggestionsPaused) }
                 }.font(.caption).buttonStyle(.link).disabled(session.record == nil)

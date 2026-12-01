@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var historyPeriod = 0
     @State private var companionEvent = UUID()
     @State private var companionActivity: SecretaryActivity?
+    @State private var showingAssistantControls = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKey.meetingMode) private var modeRaw = MeetingMode.online.rawValue
 
@@ -99,6 +100,7 @@ struct ContentView: View {
             session.refreshAudioInputs()
         }
         .onChange(of: session.mode) { _, mode in modeRaw = mode.rawValue }
+        .onChange(of: section) { _, _ in showingAssistantControls = false }
         .onChange(of: session.systemAudioEnabled) { _, enabled in
             UserDefaults.standard.set(enabled, forKey: SettingsKey.captureSystemAudio)
         }
@@ -287,7 +289,7 @@ struct ContentView: View {
                     Toggle("自主整理实时纪要", isOn: $session.autonomousMinutesEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
                     Toggle("识别会议问题并准备回答", isOn: $session.automaticQuestionsEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
                     Toggle("提醒与建议追问", isOn: $session.remindersEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
-                    Button("参考资料 · 已选 \(session.selectedKnowledgeDocumentCount) 份") { section = .knowledge }.buttonStyle(.link).disabled(session.isPreparing)
+                    Button("参考资料 · 已选 \(session.selectedKnowledgeDocumentCount) 份") { showingAssistantControls = false; section = .knowledge }.buttonStyle(.link).disabled(session.isPreparing)
                     Picker("归档项目", selection: $session.selectedProjectID) {
                         Text("不关联项目").tag(nil as UUID?)
                         ForEach(session.knowledgeProjects) { project in Text(project.name).tag(Optional(project.id)) }
@@ -355,8 +357,8 @@ struct ContentView: View {
                     .font(.system(size: 13, weight: .medium)).lineSpacing(5)
             }.padding(.horizontal, -12)
             Divider()
-            AssistantFeed(session: session).frame(maxHeight: .infinity)
-            Button { section = .knowledge } label: {
+            AssistantFeed(session: session, showingControls: $showingAssistantControls).frame(maxHeight: .infinity)
+            Button { showingAssistantControls = false; section = .knowledge } label: {
                 HStack {
                     Label("知识库", systemImage: "square.stack.3d.up")
                     Spacer()
