@@ -969,12 +969,11 @@ final class MeetingSession: ObservableObject {
             issue = "还有内容尚未保存，请先重试保存再删除会议。"; return
         }
         do {
-            assistantTasks[id]?.cancel()
-            pendingAssistance[id] = nil
-            pendingFullRefresh.remove(id)
-            try await archive?.moveToTrash(id)
+            guard let archive else { return }
+            cancelCachedMeetingWork(id)
+            try await archive.moveToTrash(id)
+            discardCachedMeetingState(id)
             if playingMeetingID == id { stopPlayback() }
-            if openedRecord?.id == id { openedRecord = nil }
             if record?.id == id { newMeeting() }
             await refreshHistory()
             await loadDataManagement()
@@ -998,8 +997,42 @@ final class MeetingSession: ObservableObject {
             guard let archive else { return }
             try await archive.permanentlyDeleteFromTrash(id)
             try await speakerDirectory?.removeAssociations(for: id)
+            discardCachedMeetingState(id)
             await loadDataManagement()
         } catch { issue = "彻底删除失败：\(error.localizedDescription)" }
+    }
+
+    /// Stop all work that can retain a deleted meeting and remove its
+    /// in-memory projections. The archive remains the source of truth; this
+    /// prevents a late observer update from keeping a trashed meeting alive.
+    private func discardCachedMeetingState(_ id: UUID) {
+        cancelCachedMeetingWork(id)
+        assistants[id] = nil
+        savedAssistantRevisions[id] = nil
+        pendingAssistance[id] = nil
+        pendingFullRefresh.remove(id)
+        submittedSpeech[id] = nil
+        meetingScopes[id] = nil
+        meetingPreferences[id] = nil
+        unsavedAssistantIDs.remove(id)
+        failedAssistantIDs.remove(id)
+        removedAudioMeetings.remove(id)
+        waveforms = waveforms.filter { $0.key.meetingID != id }
+        unavailableAudio = unavailableAudio.filter { $0.meetingID != id }
+        if openedRecord?.id == id {
+            openedRecord = nil
+            openedAssistantState = AssistantState()
+        }
+        if lastSpeakerUndo?.meetingID == id { lastSpeakerUndo = nil }
+    }
+
+    private func cancelCachedMeetingWork(_ id: UUID) {
+        assistantTasks[id]?.cancel()
+        assistantTasks[id] = nil
+        assistantObservations[id]?.cancel()
+        assistantObservations[id] = nil
+        assistanceRetryTasks[id]?.cancel()
+        assistanceRetryTasks[id] = nil
     }
 
     func removeMeetingAudio(_ id: UUID) async {

@@ -300,3 +300,11 @@
 | permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings | 会议文件被永久删除后，独立的说话人关联仍留在 `speakers.json`，未来重建同一会议 ID 可能错误恢复身份 | `SpeakerDirectory.removeAssociations(for:)` 只清理目标会议的关联；其他会议关联和记住的声纹保持，重开目录后边界仍成立 |
 
 实现将永久删除流程接到会议会话层：回收站资产删除成功后再清理该会议身份关联；移入回收站或恢复不会提前丢失可撤销关联。单项测试先红后绿，随后完整回归验证。
+
+## 回收站后的助手生命周期清理
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| aLateAssistantWriteCannotRecreateATrashedMeeting | 迟到的助手保存缺少归档边界验证，可能在会议移入回收站后重新创建活动目录文件 | 归档层拒绝对已移入回收站的会议写入，回收站内原助手状态仍保留；会话层同时取消观察/重试任务并清除内存投影 |
+
+移入回收站前先停止可能并发写入的助手任务，资产移动成功后清理缓存；永久删除复用同一缓存清理。完整核心回归增至 **149 项通过**。

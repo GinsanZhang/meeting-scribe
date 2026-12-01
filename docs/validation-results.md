@@ -135,4 +135,5 @@ Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次
 - 代码审计发现说话人关联独立存放在 `Speakers/speakers.json`，原永久删除只移除会议目录，可能留下目标会议的身份绑定。
 - 先加入失败测试，再让 `SpeakerDirectory.removeAssociations(for:)` 只删除指定会议的绑定；其他会议绑定和记住的声纹保持不变，重新打开目录后仍成立。
 - `MeetingSession.permanentlyDeleteMeeting` 在回收站资产删除成功后执行该清理，移入回收站与恢复路径不受影响。
-- 改动后完整核心回归为 **148/148**；该结果仍不替代真实设备及 A01–A22 全量人工验收。
+- 移入回收站前会取消助手观察与重试任务，并清除会议的内存投影；`aLateAssistantWriteCannotRecreateATrashedMeeting` 验证迟到写入不会在活动目录复活会议，回收站内原助手状态仍保留。
+- 改动后完整核心回归为 **149/149**；该结果仍不替代真实设备及 A01–A22 全量人工验收。

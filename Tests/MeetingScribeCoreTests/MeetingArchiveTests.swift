@@ -270,6 +270,29 @@ import MeetingScribeCore
     #expect(try await archive.load(retained.id).title == "仍然保留")
 }
 
+@Test func aLateAssistantWriteCannotRecreateATrashedMeeting() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    var record = MeetingRecord(title: "迟到助手写入", mode: .online)
+    record.phase = .review
+    try await archive.save(record)
+    try await archive.saveAssistant(AssistantState(), for: record.id)
+    try await archive.moveToTrash(record.id)
+
+    var late = AssistantState()
+    late.revision = 1
+    do {
+        try await archive.saveAssistant(late, for: record.id)
+        Issue.record("会议移入回收站后仍接受迟到的助手写入")
+    } catch {
+        // Expected: the canonical record is no longer in the active archive.
+    }
+
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("assistant/\(record.id.uuidString).json").path))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("trash/\(record.id.uuidString)/assistant.json").path))
+}
+
 @Test func historySearchFindsSpokenContentWithinTheChosenDates() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
