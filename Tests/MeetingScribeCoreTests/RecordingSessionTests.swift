@@ -18,6 +18,33 @@ import MeetingScribeCore
     #expect(await session.preparationStage == .ready)
 }
 
+@Test func aMissingTranscriptionModelProducesAnActionableSavedFailure() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let session = RecordingSession(title: "模型缺失", mode: .online,
+        capture: FixtureCapture(packets: []), recognizer: MissingModelRecognizer(),
+        archive: try MeetingArchive(directory: root))
+
+    do {
+        try await session.start()
+        Issue.record("模型缺失时不应开始会议")
+    } catch {
+        #expect(error.localizedDescription.contains("Model not found"))
+    }
+
+    let record = await session.record
+    let expected = "本地转录模型未找到。请在设置中检查模型名称和本地模型目录，准备完成后再重试。"
+    #expect(record.phase == .failed)
+    #expect(record.failureMessage == expected)
+    #expect(await session.errorMessage == expected)
+    #expect(await session.preparationStage == .failed)
+}
+
+private actor MissingModelRecognizer: SpeechRecognizing {
+    func prepare() async throws { throw NSError(domain: "WhisperKit", code: 404, userInfo: [NSLocalizedDescriptionKey: "Model not found. Please check the model or repo name."]) }
+    func recognize(_ samples: [Float]) async throws -> [RecognizedSpeech] { [] }
+}
+
 private actor PreparationGateRecognizer: SpeechRecognizing {
     private var started = false
     private var waiters: [CheckedContinuation<Void, Never>] = []

@@ -266,7 +266,7 @@ final class MeetingSession: ObservableObject {
             }
             do { try await session.start() }
             catch is CancellationError {}
-            catch { if self?.recording === session { self?.issue = error.localizedDescription } }
+            catch { if self?.recording === session { self?.issue = RecordingFailureMessage.userFacing(error.localizedDescription) } }
             let finalStage = await session.preparationStage
             if self?.recording === session {
                 self?.preparationStage = finalStage

@@ -241,8 +241,9 @@ public actor RecordingSession {
                 try? workspace.cancel(at: Date())
             } else {
                 preparationStage = .failed
-                errorMessage = error.localizedDescription
-                workspace.fail(error.localizedDescription, at: Date())
+                let message = RecordingFailureMessage.userFacing(error.localizedDescription)
+                errorMessage = message
+                workspace.fail(message, at: Date())
             }
             await saveProgress()
             publish(finish: true)

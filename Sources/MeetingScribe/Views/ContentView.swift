@@ -187,7 +187,9 @@ struct ContentView: View {
         if let record = session.record, [.recording, .finishing, .review, .archived].contains(record.phase) {
             VStack(alignment: .leading, spacing: 0) {
                 meetingHeader(record)
-                if let warning = record.failureMessage { Text(warning).font(.caption).foregroundStyle(.orange).padding(.horizontal, 24).padding(.bottom, 10) }
+                if let warning = record.failureMessage {
+                    Text(RecordingFailureMessage.userFacing(warning)).font(.caption).foregroundStyle(.orange).padding(.horizontal, 24).padding(.bottom, 10)
+                }
                 AudioLevelStrip(session: session, showSystem: record.mode == .online && session.systemAudioEnabled).padding(.horizontal, 24).padding(.bottom, 12)
                 SourceIssuesView(session: session, record: record).padding(.horizontal, 24)
                 Divider().padding(.horizontal, 24)
@@ -430,7 +432,7 @@ struct ContentView: View {
                             Button("恢复记录") { Task { await session.recoverOpenedMeeting() } }
                         }.padding(14).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     }
-                    if let warning = record.failureMessage { Text(warning).font(.caption).foregroundStyle(.orange) }
+                    if let warning = record.failureMessage { Text(RecordingFailureMessage.userFacing(warning)).font(.caption).foregroundStyle(.orange) }
                     SourceIssuesView(session: session, record: record)
                     if record.audioRemovedAt != nil { Label("录音已清理，文字和纪要仍保留。", systemImage: "waveform.slash").font(.caption).foregroundStyle(.secondary) }
                     if !session.openedAssistantState.notes.isEmpty {
