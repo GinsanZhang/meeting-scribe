@@ -25,6 +25,44 @@ import MeetingScribeCore
     #expect(text.contains("[00:02] 对方：谁来验收还没确定"))
 }
 
+@Test func markdownExportPreservesAssistantQuestionsSuggestionsAndStatuses() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let record = MeetingRecord(title: "秘书问答导出", mode: .online)
+    let conversationID = UUID()
+    let assistanceID = UUID()
+    let stateJSON: [String: Any] = [
+        "conversation": [[
+            "id": conversationID.uuidString,
+            "question": "客户确认了吗？",
+            "text": "目前没有找到客户确认记录。",
+            "status": "insufficientEvidence",
+            "utteranceIDs": []
+        ]],
+        "assistance": [[
+            "id": assistanceID.uuidString,
+            "kind": "followUp",
+            "question": "是否需要追问客户确认时间？",
+            "text": "建议确认客户书面确认的时间点。",
+            "status": "ready",
+            "utteranceIDs": [],
+            "passageIDs": [],
+            "isDismissed": false,
+            "isAsked": false
+        ]]
+    ]
+    let state = try JSONDecoder().decode(AssistantState.self, from: JSONSerialization.data(withJSONObject: stateJSON))
+    let file = root.appendingPathComponent("会议.md")
+    try MeetingExporter().write(record: record, assistant: state, to: file, format: .markdown)
+    let text = try String(contentsOf: file, encoding: .utf8)
+    #expect(text.contains("## 秘书问答与建议"))
+    #expect(text.contains("客户确认了吗？"))
+    #expect(text.contains("依据不足"))
+    #expect(text.contains("是否需要追问客户确认时间？"))
+    #expect(text.contains("已就绪"))
+}
+
 private struct ExportFixtureModel: AssistantGenerating {
     let output: AssistantOutput
     func generate(_ context: AssistantContext) async throws -> AssistantOutput { output }

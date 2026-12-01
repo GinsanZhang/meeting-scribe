@@ -42,9 +42,58 @@ public struct MeetingExporter: Sendable {
                 lines.append("")
             }
         }
+        lines += ["## 秘书问答与建议", ""]
+        if assistant.conversation.isEmpty && assistant.assistance.isEmpty {
+            lines += ["暂无记录", ""]
+        } else {
+            for exchange in assistant.conversation {
+                lines.append("- 你问：\(exchange.question)（\(answerStatusLabel(exchange.status))）")
+                let answerText = exchange.text.isEmpty ? "尚未生成答案" : exchange.text
+                lines.append("  秘书：\(answerText)")
+                lines.append("")
+            }
+            for card in assistant.assistance {
+                let kind = assistanceKindLabel(card.kind)
+                let dismissed = card.isDismissed ? " · 已忽略" : ""
+                let asked = card.isAsked ? " · 已问，尚待回答" : ""
+                lines.append("- \(kind)：\(card.question)（\(assistanceStatusLabel(card.status))\(dismissed)\(asked)）")
+                lines.append("  秘书：\(card.text)")
+                lines.append("")
+            }
+        }
         lines += ["## 逐字稿", ""]
         lines += record.utterances.map { "[\(timestamp($0.start))] \($0.speaker.name)：\($0.text)" }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    private func assistanceKindLabel(_ kind: AssistanceKind) -> String {
+        switch kind {
+        case .question: "会议问题"
+        case .reminder: "提醒"
+        case .followUp: "建议追问"
+        }
+    }
+
+    private func assistanceStatusLabel(_ status: AssistanceStatus) -> String {
+        switch status {
+        case .preparing: "正在准备"
+        case .ready: "已就绪"
+        case .insufficientEvidence: "依据不足"
+        case .resolved: "现场已回答"
+        case .stale: "需要更新"
+        case .failed: "准备失败"
+        }
+    }
+
+    private func answerStatusLabel(_ status: AnswerStatus) -> String {
+        switch status {
+        case .preparing: "正在准备"
+        case .ready: "已就绪"
+        case .insufficientEvidence: "依据不足"
+        case .failed: "请求失败"
+        case .cancelled: "已取消"
+        case .stale: "需要更新"
+        }
     }
 
     private func timestamp(_ time: TimeInterval) -> String {
