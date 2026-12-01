@@ -949,7 +949,7 @@ final class MeetingSession: ObservableObject {
             let trash = try await archive.listTrash()
             trashedRecords = trash.records
             if trash.unreadableCount > 0 {
-                issue = "回收站有 (trash.unreadableCount) 条记录暂时无法读取，其他会议仍可恢复。原文件未改动。"
+                issue = "回收站有 \(trash.unreadableCount) 条记录暂时无法读取，其他会议仍可恢复。原文件未改动。"
             }
         } catch { issue = "数据管理暂不可用：\(error.localizedDescription)" }
     }

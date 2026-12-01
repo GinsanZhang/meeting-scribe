@@ -328,3 +328,9 @@
 | `anUnreadableTrashEntryDoesNotHideOtherRecoverableMeetings` | 回收站目录中一条损坏记录会让整体读取失败，其他会议无法恢复 | `listTrash()` 逐条读取，返回可读会议与不可读数量；会话层保留可恢复列表并提示异常，原文件不被改写 |
 
 本轮完成红→绿后，完整核心回归为 **151/151**；Release 构建及真实设备、真实模型和 A01–A22 全量验收仍需独立复核。
+
+## 回收站异常提示 UI 红→绿
+
+- 红：独立 QA 注入不完整回收站目录后，提示先显示为字面量 `(trash.unreadableCount)`，且回收站 sheet 没有就近提示。
+- 绿：修正字符串插值，并在回收站 sheet 内显示实际不可读数量、保留可恢复列表和“关闭提示”按钮；独立包 `com.meeting-scribe.qa.warning` 复测显示“回收站有 1 条记录”。
+- 修正后完整核心回归仍为 **151/151**，Release QA 包构建并签名通过。

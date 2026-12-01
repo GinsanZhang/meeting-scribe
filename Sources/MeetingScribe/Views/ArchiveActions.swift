@@ -50,6 +50,18 @@ struct MeetingTrashSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack { Text("会议回收站").font(.title2.bold()); Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.cancelAction) }
             Text("恢复后，录音、转录、纪要和已保存的身份关联会回到会议记录。").font(.callout).foregroundStyle(.secondary)
+            if let issue = session.issue, issue.hasPrefix("回收站有 ") {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text(issue).textSelection(.enabled)
+                    Spacer()
+                    Button("关闭提示") { session.dismissIssue() }.buttonStyle(.plain)
+                }
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .padding(10)
+                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+            }
             if session.trashedRecords.isEmpty { ContentUnavailableView("回收站是空的", systemImage: "trash") }
             List(session.trashedRecords) { record in
                 HStack(spacing: 10) {
