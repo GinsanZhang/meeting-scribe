@@ -43,7 +43,11 @@ struct AssistantFeed: View {
             if let note = session.assistantState.contextNote { Text(note).font(.caption).foregroundStyle(.secondary) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    let visible = session.assistantState.assistance.filter { !$0.isDismissed }
+                    let visible = session.assistantState.assistance
+                        .filter { !$0.isDismissed }
+                        .sorted { left, right in
+                            (left.priority == .important ? 0 : 1) < (right.priority == .important ? 0 : 1)
+                        }
                     if visible.isEmpty && session.assistantState.conversation.isEmpty {
                         Text(session.assistantState.suggestionsPaused ? "建议已暂停，录制与实时纪要继续。" : "我会留意明确的问题和重要分歧，准备好依据再提醒你。")
                             .font(.callout).foregroundStyle(.secondary).lineSpacing(4).padding(.vertical, 10)
@@ -53,6 +57,12 @@ struct AssistantFeed: View {
                             HStack {
                                 Text(card.kind == .question ? "会议问题" : card.kind == .reminder ? "提醒" : "建议追问")
                                     .font(.caption.weight(.semibold)).foregroundStyle(.teal)
+                                if card.priority == .important {
+                                    Label("重要", systemImage: "exclamationmark.triangle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.orange)
+                                        .accessibilityLabel("重要事项")
+                                }
                                 Spacer()
                                 if card.status == .preparing { ProgressView().controlSize(.small) }
                                 Text(card.status == .preparing ? "正在准备" : card.status == .failed ? "准备失败" : card.status == .ready ? "已就绪" : card.status == .resolved ? "现场已回答" : card.status == .stale ? "需要更新" : "依据不足").font(.caption2).foregroundStyle(.secondary)

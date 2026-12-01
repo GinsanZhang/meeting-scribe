@@ -1022,6 +1022,22 @@ private struct KnowledgeAdviceModel: AssistantGenerating {
     #expect(await assistant.snapshot().assistance.map(\.question) == ["周五能发布吗？", "验收未完成"])
 }
 
+@Test func importantAssistanceKeepsPriorityForPresentationAndPersistence() async throws {
+    var meeting = MeetingRecord(title: "重要提醒优先级", mode: .online)
+    let speech = Utterance(text: "客户确认还没有拿到", start: 0, end: 1, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(kind: .reminder, question: "客户确认仍缺失", text: "请先核对书面确认", status: .ready,
+            utteranceIDs: [speech.id], priority: .important)
+    ])))
+
+    await assistant.observe(meeting)
+    let state = await assistant.snapshot()
+    #expect(state.assistance.first?.priority == .important)
+    let restored = try JSONDecoder().decode(AssistantState.self, from: JSONEncoder().encode(state))
+    #expect(restored.assistance.first?.priority == .important)
+}
+
 @Test func turningOffAllAutonomousFeaturesStopsBackgroundModelRequests() async {
     var meeting = MeetingRecord(title: "关闭自主辅助", mode: .online)
     meeting.utterances = [Utterance(text: "正在讨论", start: 0, end: 1, source: .system, speaker: .remote)]

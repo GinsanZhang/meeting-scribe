@@ -6,7 +6,7 @@
 
 | 范围 | 结果与限制 |
 |---|---|
-| 核心行为 | 148 项完整回归通过；本地磁盘、PCM/CAF、PDF 为实际实现，系统采集与推理使用外部边界替身 |
+| 核心行为 | 150 项完整回归通过；本地磁盘、PCM/CAF、PDF 为实际实现，系统采集与推理使用外部边界替身 |
 | 构建 | Debug 与 Release 构建通过；下述转录配置修正后的 Release 复核也通过 |
 | 原生回听 | 隔离 QA 中真实合成音频播放、暂停、切换和进度通过；麦克风引擎已尽力启用 Apple voice processing，但未验证录制同时回放的实际声学回声 |
 | 原生修订与身份 | 待办修订后重开、确认/完成分离、说话人范围关联/撤销、资料范围独立通过 |
@@ -137,3 +137,9 @@ Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次
 - `MeetingSession.permanentlyDeleteMeeting` 在回收站资产删除成功后执行该清理，移入回收站与恢复路径不受影响。
 - 移入回收站前会取消助手观察与重试任务，并清除会议的内存投影；`aLateAssistantWriteCannotRecreateATrashedMeeting` 验证迟到写入不会在活动目录复活会议，回收站内原助手状态仍保留。
 - 改动后完整核心回归为 **149/149**；该结果仍不替代真实设备及 A01–A22 全量人工验收。
+
+## 重要提醒优先级
+
+- `AssistanceProposal.priority` 原先只参与“降低打扰”过滤，生成后的卡片没有保存该字段，重开会议或 UI 展示时无法区分重要分歧。
+- `AssistanceCard` 现在兼容旧归档并持久化 `normal/important`；问题与建议面板将重要卡片排在普通卡片前，并显示“重要”标识。
+- `importantAssistanceKeepsPriorityForPresentationAndPersistence` 覆盖生成、JSON 重开；改动后完整核心回归为 **150/150**，Release 构建通过。

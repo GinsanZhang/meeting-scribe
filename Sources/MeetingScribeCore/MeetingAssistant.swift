@@ -92,7 +92,7 @@ public struct AssistanceProposal: Codable, Sendable {
     public var status: AssistanceStatus
     public var utteranceIDs: [UUID]
     public var passageIDs: [UUID]
-    public var priority: AssistancePriority?
+    public var priority: AssistancePriority? = nil
 
     public init(id: UUID? = nil, kind: AssistanceKind, question: String, text: String,
                 status: AssistanceStatus, utteranceIDs: [UUID], passageIDs: [UUID] = [], priority: AssistancePriority? = nil) {
@@ -108,13 +108,14 @@ public struct AssistanceProposal: Codable, Sendable {
 }
 
 public struct AssistanceCard: Identifiable, Codable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, kind, question, text, status, utteranceIDs, isDismissed, isAsked, knowledge, sourceTexts, contextNote }
+    private enum CodingKeys: String, CodingKey { case id, kind, question, text, status, utteranceIDs, isDismissed, isAsked, knowledge, sourceTexts, contextNote, priority }
     public let id: UUID
     public var kind: AssistanceKind
     public var question: String
     public var text: String
     public var status: AssistanceStatus
     public var utteranceIDs: [UUID]
+    public var priority: AssistancePriority?
     public var isDismissed = false
     public var isAsked = false
     public var knowledge: [KnowledgePassage] = []
@@ -236,6 +237,7 @@ extension AssistanceCard {
         knowledge = try values.decodeIfPresent([KnowledgePassage].self, forKey: .knowledge) ?? []
         sourceTexts = try values.decodeIfPresent([UUID: String].self, forKey: .sourceTexts)
         contextNote = try values.decodeIfPresent(String.self, forKey: .contextNote)
+        priority = try values.decodeIfPresent(AssistancePriority.self, forKey: .priority)
     }
 }
 
@@ -672,6 +674,7 @@ public actor MeetingAssistant {
                     text: missingKnowledgeCitation ? "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。" : (unsupportedKnowledgeConclusion ? "当前资料与现场原话不足以直接下结论；以下内容仅作待核对的候选解读：\n\(proposal.text)" : (valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。")),
                     status: valid && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
                     utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
+                    priority: proposal.priority,
                     knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },
                     sourceTexts: latestSpeech.filter { proposal.utteranceIDs.contains($0.key) }, contextNote: output.contextNote
                 )
@@ -687,6 +690,7 @@ public actor MeetingAssistant {
                         state.assistance[index].knowledge = card.knowledge
                         state.assistance[index].sourceTexts = card.sourceTexts
                         state.assistance[index].contextNote = card.contextNote
+                        state.assistance[index].priority = card.priority
                     }
                 } else { state.assistance.append(card) }
             }
