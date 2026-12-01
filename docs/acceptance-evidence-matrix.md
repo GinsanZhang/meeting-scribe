@@ -1,0 +1,34 @@
+# 第一阶段验收证据矩阵
+
+日期：2026-12-01。本文把 [验收场景](acceptance-scenarios.md) 与当前可复核证据对齐；“已覆盖”表示自动化或隔离 QA 已验证行为，不等于真实设备、真人声纹或真实模型质量已经通过。
+
+| 场景 | 当前证据 | 状态 | 尚缺的验收门槛 |
+|---|---|---|---|
+| A-01 会话生命周期 | `observersSeePreparationRecordingAndFinalReview`、`cancellingModelPreparationCannotStartCaptureLater`、`recordingStopsWithBothSourcesTranscribedAndSaved` | 行为已覆盖 | 真实设备连续开始/停止两场会议 |
+| A-02 权限、音源、模型失败 | `waitingForDevicePermissionIsNotShownAsRecording`、`preparationReportsTheModelCheckpointBeforeAudioSourcesAreStarted`、`aMissingTranscriptionModelProducesAnActionableSavedFailure` | 行为已覆盖 | 系统权限拒绝与真实音源不可用 |
+| A-03 双音源、重叠与窗口 | `overlappingMicrophoneAndRemoteSpeechAreBothKept`、`overlappingRecognitionWindowsDoNotRepeatTheSameSpeech`、`longerAudioContextRevisesEarlierSpeechWithoutChangingItsIdentityOrRepeatingIt` | 合成行为已覆盖 | 真实双音源时间对齐与长会资源 |
+| A-04 录制中回听 | `utteranceAudioIsRecoveredFromTheCorrectSourceAndTimeRange`、`aSpeechSnippetProducesAnAudioFileTheMacPlayerCanRead`；隔离 QA 已验证播放/暂停/切换 | 隔离 QA 已覆盖 | 真实录制同时回放、声学回声 |
+| A-05 自主纪要 | `stableSpeechAutomaticallyProducesStructuredMinutes`、`emptyMeetingsDoNotInventMinutesOrContactTheModel`、`aFocusedQuestionKeepsRelevantConfirmedNotesWithinBudgetAndDisclosesTheReducedContext` | 合成行为已覆盖 | 真实模型语义、延迟和提示频率 |
+| A-06 自动问题与回答 | `aMeetingQuestionGetsAnAnswerWithoutManualInput`、`aNewMeetingQuestionGetsAFocusedEvidenceCheckBeforeItsAnswerIsShownReady` | 合成行为已覆盖 | 真实会议中的 UI 时序与模型质量 |
+| A-07 缺失/冲突依据 | `aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady`、`conflictingKnowledgeSourcesExplicitlyMissingPriorityCannotSelectOneVersion`、`anAnswerThatAddressesADifferentAmountQuestionCannotBeShownAsReady` | 合成行为已覆盖 | 更多真实问题变体与人工语义复核 |
+| A-08 提醒、忽略、降低打扰 | `ignoredAdviceStaysIgnoredAndPauseStillAllowsMinutes`、`markingAFollowUpAsAskedDoesNotResolveIt`、`importantAssistanceKeepsPriorityForPresentationAndPersistence` | 行为已覆盖 | 原生提示频率和完整操作路径 |
+| A-09 手动问答 | `aNewManualQuestionCancelsTheOlderAnswerWithoutLosingContext`、`reopeningAnInterruptedManualAnswerOffersRetryWithoutPretendingTheOldRequestIsRunning`；隔离 QA 已验证依据入口 | 行为已覆盖 | 完整界面路径与真实服务延迟 |
+| A-10 知识范围 | `importedKnowledgeCanBeSearchedOnlyWithinTheSelectedScopeAfterRestart`、`aFailedImportIsVisibleAndCanBeRetriedWithoutBeingSearchableEarly`；隔离 QA 已验证资料勾选 | 行为/隔离 UI 已覆盖 | 大规模资料检索与完整导入路径 |
+| A-11 说话人关联 | `linkingAMeetingSpeakerUpdatesOnlyThatGroupAndCanBeUndoneAfterRestart`；隔离 QA 已验证会议范围关联/撤销 | 行为/隔离 UI 已覆盖 | 真人语音与真实跨音源身份 |
+| A-12 依据与原声核对 | `anEvidenceExcerptHighlightsTheExactSupportingClauseWithContext`、`anEvidenceExcerptFallsBackToTheFullSourceWhenThereIsNoVerbatimMatch`；隔离 QA 已验证依据面板 | 行为/隔离 UI 已覆盖 | 文件替换/移除后的全路径复测 |
+| A-13 修订保护 | `anEditedMinuteKeepsItsTextUntilTheUserAcceptsAnUpdate`、`changingATaskOwnerAndDueDateKeepsThePreviousFieldsAfterReopening`、`aLateDiskSaveCannotOverwriteANewerUserRevision` | 行为已覆盖 | 原生键盘焦点和更多保存失败路径 |
+| A-14 保存、归档、恢复 | `minutesAndUserEditsSurviveReopeningTheLocalArchive`、`interruptedMeetingRecoveryPreservesUntranscribedAudio`、`preparingToQuitStopsCaptureAndSavesARecoverableDraftWithoutWaitingForInference` | 行为/部分隔离 UI 已覆盖 | 真实意外退出/断电与完整 UI 路径 |
+| A-15 知识收录与删除 | `addingMeetingMinutesToKnowledgeRequiresExplicitlyConfirmedNotes`、`deletingOneMeetingIsRecoverableAndLeavesOtherMeetingsUntouched`、`permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings` | 行为已覆盖 | 全量 UI 删除影响复核 |
+| A-16 静音、缺失、音源中断 | `silentRecordingDoesNotProduceInventedSpeech`、`aSystemAudioInterruptionIsSavedWhileMicrophoneRecordingContinues`、`anUnavailableLocalAssistantGivesARecoverableMessage` | 合成行为已覆盖 | 真实音源中断和设备权限 |
+| A-17 状态、动效、键盘 | `ContentView`/`SecretaryCompanion` 已接入状态和减少动态效果；隔离 QA 已见秘书、准备和详情状态 | 部分隔离 UI 已覆盖 | 完整键盘焦点、减少动态效果人工复测 |
+| A-18 本地/云端辅助设置 | `theSelectedCloudModelUsesItsEndpointAndBearerKey`；隔离 QA 已验证服务/模型设置与本地处理说明 | 行为/隔离 UI 已覆盖 | 真实服务失败降级和发送范围复核 |
+| A-19 声纹记忆 | `rememberedVoicesReturnOnlyUnconfirmedCandidatesAndForgettingStopsFutureMatches`、`unsuitableVoiceReferencesAreRejectedWithoutSavingAMemory` | 合成行为已覆盖 | 真人声纹阈值与中文质量 |
+| A-20 混合分组拆分 | `aMixedSpeakerGroupCanBeSplitBySelectingSpecificUtterances` | 行为已覆盖 | 真实多人重叠片段 |
+| A-21 历史检索与导出 | `historySearchFindsSpokenContentWithinTheChosenDates`、`markdownExportPreservesUnresolvedQuestionsAndTaskConfirmation`、`aLongPDFExportIncludesTheLastUtteranceOnLaterPages`；合成 PDF 已逐页检查 | 行为/合成排版已覆盖 | 完整原生导出路径和真实资料规模 |
+| A-22 录音保留与清理 | `audioRetentionIsOptInAndOnlyCleansExpiredArchivedAudio`；隔离 QA 已验证设置持久化与边界文案 | 行为/隔离 UI 已覆盖 | 时间推移后的完整 UI 与真实文件系统复核 |
+
+## 当前发布判断
+
+- 核心行为回归：**151/151**；正式 Release 构建与签名通过。
+- 已覆盖项可以作为 Stage 1 开发完成证据，但不能替代真实麦克风、真实系统音频、真人声纹、长会议性能和真实模型语义验收。
+- 第二阶段真实参会不在本矩阵，也不计入第一阶段发布判断。

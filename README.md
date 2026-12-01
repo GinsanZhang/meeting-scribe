@@ -135,7 +135,7 @@ The app compiles on macOS with Swift 6.3.3 and has a signed Release build. Core 
 
 ## Product and interaction designs
 
-The [product requirements](docs/requirements.md) define the Stage 1 scope, feature behavior, current implementation gaps, and open decisions. The [acceptance scenarios](docs/acceptance-scenarios.md) provide a checklist for future implementation validation.
+The [product requirements](docs/requirements.md) define the Stage 1 scope, feature behavior, current implementation gaps, and open decisions. The [acceptance scenarios](docs/acceptance-scenarios.md) provide the checklist, while the [acceptance evidence matrix](docs/acceptance-evidence-matrix.md) records what is covered and what still requires real-device or model validation.
 
 Confirmed defaults: support both meeting modes; begin with local knowledge-file import while identifying the user's existing sources; record and transcribe locally with a choice of local or cloud assistance; provide moderately proactive suggestions; ship manual speaker association before cross-meeting recognition; retain recordings locally unless the user deletes them or enables a retention period. The requirements document records the remaining usage information and engineering details separately.
 
