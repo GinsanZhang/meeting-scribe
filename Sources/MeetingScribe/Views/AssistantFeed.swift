@@ -133,7 +133,10 @@ struct AssistantFeed: View {
 /// stay in `AssistantFeed`; reopening a meeting must still expose what the
 /// secretary noticed and answered without starting new inference.
 struct ArchivedAssistantSummary: View {
+    @ObservedObject var session: MeetingSession
+    let record: MeetingRecord
     let state: AssistantState
+    @State private var evidence: EvidenceSelection?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -150,6 +153,16 @@ struct ArchivedAssistantSummary: View {
                     Text(answerStatusLabel(answer.status))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    Button("依据") {
+                        evidence = EvidenceSelection(
+                            utteranceIDs: answer.utteranceIDs,
+                            knowledge: answer.knowledge,
+                            sourceTexts: answer.sourceTexts ?? [:],
+                            focusText: answer.text
+                        )
+                    }
+                    .font(.caption)
+                    .buttonStyle(.link)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -170,6 +183,16 @@ struct ArchivedAssistantSummary: View {
                     }
                     Text(card.question).font(.callout.weight(.semibold))
                     Text(card.text).font(.callout).textSelection(.enabled)
+                    Button("依据") {
+                        evidence = EvidenceSelection(
+                            utteranceIDs: card.utteranceIDs,
+                            knowledge: card.knowledge,
+                            sourceTexts: card.sourceTexts ?? [:],
+                            focusText: card.text
+                        )
+                    }
+                    .font(.caption)
+                    .buttonStyle(.link)
                     if card.isDismissed || card.isAsked {
                         Text([card.isDismissed ? "已忽略" : nil, card.isAsked ? "已问，尚待回答" : nil].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption2).foregroundStyle(.secondary)
@@ -181,6 +204,9 @@ struct ArchivedAssistantSummary: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(assistanceKindLabel(card.kind))：\(card.question)。\(card.text)。状态：\(assistanceStatusLabel(card.status))")
             }
+        }
+        .sheet(item: $evidence) { selection in
+            EvidenceSheet(session: session, record: record, selection: selection)
         }
     }
 

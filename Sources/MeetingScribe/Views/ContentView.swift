@@ -450,7 +450,7 @@ struct ContentView: View {
                     }
                     if !session.openedAssistantState.conversation.isEmpty || !session.openedAssistantState.assistance.isEmpty {
                         Text("秘书问答与建议").font(.system(size: 18, weight: .semibold))
-                        ArchivedAssistantSummary(state: session.openedAssistantState)
+                        ArchivedAssistantSummary(session: session, record: record, state: session.openedAssistantState)
                     }
                     HStack {
                         Text("逐字稿与录音").font(.system(size: 18, weight: .semibold))

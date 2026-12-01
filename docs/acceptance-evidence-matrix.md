@@ -12,10 +12,10 @@
 | A-06 自动问题与回答 | `aMeetingQuestionGetsAnAnswerWithoutManualInput`、`aNewMeetingQuestionGetsAFocusedEvidenceCheckBeforeItsAnswerIsShownReady` | 合成行为已覆盖 | 真实会议中的 UI 时序与模型质量 |
 | A-07 缺失/冲突依据 | `aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady`、`conflictingKnowledgeSourcesExplicitlyMissingPriorityCannotSelectOneVersion`、`anAnswerThatAddressesADifferentAmountQuestionCannotBeShownAsReady` | 合成行为已覆盖 | 更多真实问题变体与人工语义复核 |
 | A-08 提醒、忽略、降低打扰 | `ignoredAdviceStaysIgnoredAndPauseStillAllowsMinutes`、`markingAFollowUpAsAskedDoesNotResolveIt`、`importantAssistanceKeepsPriorityForPresentationAndPersistence` | 行为已覆盖 | 原生提示频率和完整操作路径 |
-| A-09 手动问答 | `aNewManualQuestionCancelsTheOlderAnswerWithoutLosingContext`、`reopeningAnInterruptedManualAnswerOffersRetryWithoutPretendingTheOldRequestIsRunning`；隔离 QA 已验证依据入口；归档详情展示已保存问答 | 行为/部分隔离 UI 已覆盖 | 完整界面路径与真实服务延迟 |
+| A-09 手动问答 | `aNewManualQuestionCancelsTheOlderAnswerWithoutLosingContext`、`reopeningAnInterruptedManualAnswerOffersRetryWithoutPretendingTheOldRequestIsRunning`；隔离 QA 已验证依据入口；归档详情展示已保存问答及依据入口 | 行为/部分隔离 UI 已覆盖 | 完整界面路径与真实服务延迟 |
 | A-10 知识范围 | `importedKnowledgeCanBeSearchedOnlyWithinTheSelectedScopeAfterRestart`、`aFailedImportIsVisibleAndCanBeRetriedWithoutBeingSearchableEarly`；隔离 QA 已验证资料勾选 | 行为/隔离 UI 已覆盖 | 大规模资料检索与完整导入路径 |
 | A-11 说话人关联 | `linkingAMeetingSpeakerUpdatesOnlyThatGroupAndCanBeUndoneAfterRestart`；隔离 QA 已验证会议范围关联/撤销 | 行为/隔离 UI 已覆盖 | 真人语音与真实跨音源身份 |
-| A-12 依据与原声核对 | `anEvidenceExcerptHighlightsTheExactSupportingClauseWithContext`、`anEvidenceExcerptFallsBackToTheFullSourceWhenThereIsNoVerbatimMatch`；隔离 QA 已验证依据面板 | 行为/隔离 UI 已覆盖 | 文件替换/移除后的全路径复测 |
+| A-12 依据与原声核对 | `anEvidenceExcerptHighlightsTheExactSupportingClauseWithContext`、`anEvidenceExcerptFallsBackToTheFullSourceWhenThereIsNoVerbatimMatch`；隔离 QA 已验证依据面板；归档问答/建议沿用同一依据面板 | 行为/隔离 UI 已覆盖 | 文件替换/移除后的全路径复测 |
 | A-13 修订保护 | `anEditedMinuteKeepsItsTextUntilTheUserAcceptsAnUpdate`、`changingATaskOwnerAndDueDateKeepsThePreviousFieldsAfterReopening`、`aLateDiskSaveCannotOverwriteANewerUserRevision` | 行为已覆盖 | 原生键盘焦点和更多保存失败路径 |
 | A-14 保存、归档、恢复 | `minutesAndUserEditsSurviveReopeningTheLocalArchive`、`interruptedMeetingRecoveryPreservesUntranscribedAudio`、`preparingToQuitStopsCaptureAndSavesARecoverableDraftWithoutWaitingForInference` | 行为/部分隔离 UI 已覆盖 | 真实意外退出/断电与完整 UI 路径 |
 | A-15 知识收录与删除 | `addingMeetingMinutesToKnowledgeRequiresExplicitlyConfirmedNotes`、`deletingOneMeetingIsRecoverableAndLeavesOtherMeetingsUntouched`、`permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings` | 行为已覆盖 | 全量 UI 删除影响复核 |
