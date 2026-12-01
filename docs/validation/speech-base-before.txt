@@ -1,0 +1,13 @@
+Model: openai_whisper-base
+Physical memory bytes: 25769803776
+Fixture: fixture-v2.caf (synthetic speech; no microphone)
+Audio seconds: 11.2813125
+Model preparation seconds: 9.564081907272339
+Pipeline processing seconds: 0.995832085609436
+Error: none
+Quality check: 转录包含模型控制标记
+Transcript:
+[0.0-3.559999942779541] <|startoftranscript|><|en|><|transcribe|><|0.00|> The schedule is on 12/4, 12/7.<|4.60|>
+[4.400000095367432-6.0] <|4.60|> The meeting is held on 12/7.<|6.20|>
+[5.0-11.0] <|startoftranscript|><|en|><|transcribe|><|0.02|> If you have any questions, please contact me.<|4.02|><|endoftext|>
+[10.0-10.879999995231628] <|startoftranscript|><|en|><|transcribe|><|0.00|> with the local community.<|1.24|><|endoftext|>

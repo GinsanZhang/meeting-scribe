@@ -1,0 +1,5 @@
+Model: qwen2.5:7b
+Endpoint: isolated localhost:19144
+Sources: synthetic meeting and synthetic TXT only; no microphone or application data
+Checks: 未保留明确待办的负责人和期限
+Results: /private/tmp/meeting-scribe-assistant-check/39197A06-4885-4237-AA48-49E23F39BD1E

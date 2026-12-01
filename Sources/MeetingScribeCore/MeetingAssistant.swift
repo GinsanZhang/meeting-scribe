@@ -1,0 +1,816 @@
+import Foundation
+
+public enum NoteKind: String, Codable, CaseIterable, Sendable {
+    case topic, decision, action, openQuestion
+}
+
+public struct NoteProposal: Codable, Equatable, Sendable {
+    public var id: UUID?
+    public var kind: NoteKind
+    public var text: String
+    public var utteranceIDs: [UUID]
+    public var ownerUtteranceID: UUID?
+    public var due: String?
+
+    public init(id: UUID? = nil, kind: NoteKind, text: String, utteranceIDs: [UUID], ownerUtteranceID: UUID? = nil, due: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.utteranceIDs = utteranceIDs
+        self.ownerUtteranceID = ownerUtteranceID
+        self.due = due
+    }
+}
+
+public struct NoteRevision: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let changedAt: Date
+    public let kind: NoteKind
+    public let text: String
+    public let utteranceIDs: [UUID]
+    public let ownerUtteranceID: UUID?
+    public let due: String?
+    public let isConfirmed: Bool
+    public let isCompleted: Bool
+    public let sourceTexts: [UUID: String]?
+}
+
+public struct AssistantNote: Identifiable, Codable, Equatable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, text, utteranceIDs, isUserEdited, proposedUpdate, revisions, revisionHistory, ownerUtteranceID, due, isConfirmed, isCompleted, needsReview, sourceTexts
+    }
+    public let id: UUID
+    public var kind: NoteKind
+    public var text: String
+    public var utteranceIDs: [UUID]
+    public var isUserEdited = false
+    public var proposedUpdate: NoteProposal?
+    public var revisions: [String] = []
+    public var revisionHistory: [NoteRevision] = []
+    public var ownerUtteranceID: UUID?
+    public var due: String?
+    public var isConfirmed = false
+    public var isCompleted = false
+    public var needsReview = false
+    public var sourceTexts: [UUID: String]?
+}
+
+public struct AssistantOutput: Codable, Sendable {
+    public var notes: [NoteProposal]
+    public var assistance: [AssistanceProposal]
+    public var answer: AnswerProposal?
+    public var issue: String?
+    public var contextNote: String?
+    public var processedUtteranceIDs: Set<UUID>?
+    public init(notes: [NoteProposal] = [], assistance: [AssistanceProposal] = [], answer: AnswerProposal? = nil) {
+        self.notes = notes
+        self.assistance = assistance
+        self.answer = answer
+    }
+}
+
+public enum AssistanceKind: String, Codable, Sendable { case question, reminder, followUp }
+public enum AssistanceStatus: String, Codable, Sendable { case preparing, ready, insufficientEvidence, resolved, stale, failed }
+public enum AssistancePriority: String, Codable, Sendable { case normal, important }
+public enum DistractionLevel: String, Codable, Sendable { case moderate, less }
+public struct AssistantPreferences: Codable, Equatable, Sendable {
+    public var minutesEnabled: Bool
+    public var questionsEnabled: Bool
+    public var remindersEnabled: Bool
+    public var distraction: DistractionLevel
+    public init(minutesEnabled: Bool = true, questionsEnabled: Bool = true, remindersEnabled: Bool = true, distraction: DistractionLevel = .moderate) {
+        self.minutesEnabled = minutesEnabled; self.questionsEnabled = questionsEnabled
+        self.remindersEnabled = remindersEnabled; self.distraction = distraction
+    }
+}
+
+public struct AssistanceProposal: Codable, Sendable {
+    public var id: UUID?
+    public var kind: AssistanceKind
+    public var question: String
+    public var text: String
+    public var status: AssistanceStatus
+    public var utteranceIDs: [UUID]
+    public var passageIDs: [UUID]
+    public var priority: AssistancePriority?
+
+    public init(id: UUID? = nil, kind: AssistanceKind, question: String, text: String,
+                status: AssistanceStatus, utteranceIDs: [UUID], passageIDs: [UUID] = [], priority: AssistancePriority? = nil) {
+        self.id = id
+        self.kind = kind
+        self.question = question
+        self.text = text
+        self.status = status
+        self.utteranceIDs = utteranceIDs
+        self.passageIDs = passageIDs
+        self.priority = priority
+    }
+}
+
+public struct AssistanceCard: Identifiable, Codable, Sendable {
+    private enum CodingKeys: String, CodingKey { case id, kind, question, text, status, utteranceIDs, isDismissed, isAsked, knowledge, sourceTexts, contextNote }
+    public let id: UUID
+    public var kind: AssistanceKind
+    public var question: String
+    public var text: String
+    public var status: AssistanceStatus
+    public var utteranceIDs: [UUID]
+    public var isDismissed = false
+    public var isAsked = false
+    public var knowledge: [KnowledgePassage] = []
+    public var sourceTexts: [UUID: String]?
+    public var contextNote: String?
+}
+
+public struct AssistantContext: Sendable {
+    public let meeting: MeetingRecord
+    public let notes: [AssistantNote]
+    public let assistance: [AssistanceCard]
+    public let suggestionsPaused: Bool
+    public var question: AssistantQuestion?
+    public var knowledge: [KnowledgePassage] = []
+    public var preferences = AssistantPreferences()
+    public var utteranceIDsToProcess: Set<UUID>?
+}
+
+public struct AssistantQuestion: Codable, Sendable {
+    public let text: String
+    public let selectedUtteranceID: UUID?
+    public var selectedUtterance: Utterance? = nil
+    public var selectionRequiresReview = false
+}
+
+public enum AnswerStatus: String, Codable, Sendable { case preparing, ready, insufficientEvidence, failed, cancelled, stale }
+public struct AnswerProposal: Codable, Sendable {
+    public var text: String
+    public var utteranceIDs: [UUID]
+    public var status: AnswerStatus
+    public var passageIDs: [UUID]
+    public init(text: String, utteranceIDs: [UUID], status: AnswerStatus, passageIDs: [UUID] = []) {
+        self.text = text; self.utteranceIDs = utteranceIDs; self.status = status
+        self.passageIDs = passageIDs
+    }
+}
+
+public struct AssistantExchange: Identifiable, Codable, Sendable {
+    private enum CodingKeys: String, CodingKey { case id, question, text, status, utteranceIDs, knowledge, sourceTexts, contextNote }
+    public let id: UUID
+    public var question: String
+    public var text: String
+    public var status: AnswerStatus
+    public var utteranceIDs: [UUID]
+    public var knowledge: [KnowledgePassage] = []
+    public var sourceTexts: [UUID: String]?
+    public var contextNote: String?
+}
+
+public protocol AssistantGenerating: Sendable {
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput
+}
+
+public struct AssistantState: Codable, Sendable {
+    private enum CodingKeys: String, CodingKey { case revision, notes, assistance, suggestionsPaused, conversation, knowledgeScope, preferences, updatedAt, issue, contextNote, processedSpeech }
+    public var revision: Int = 0
+    public var notes: [AssistantNote] = []
+    public var assistance: [AssistanceCard] = []
+    public var suggestionsPaused = false
+    public var conversation: [AssistantExchange] = []
+    public var knowledgeScope = KnowledgeScope()
+    public var preferences = AssistantPreferences()
+    public var updatedAt: Date?
+    public var issue: String?
+    public var contextNote: String?
+    public var processedSpeech: [UUID: String]?
+    public init() {}
+}
+
+extension AssistantState {
+    public init(from decoder: any Decoder) throws {
+        self.init()
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        revision = try values.decodeIfPresent(Int.self, forKey: .revision) ?? 0
+        notes = try values.decodeIfPresent([AssistantNote].self, forKey: .notes) ?? []
+        assistance = try values.decodeIfPresent([AssistanceCard].self, forKey: .assistance) ?? []
+        suggestionsPaused = try values.decodeIfPresent(Bool.self, forKey: .suggestionsPaused) ?? false
+        conversation = try values.decodeIfPresent([AssistantExchange].self, forKey: .conversation) ?? []
+        knowledgeScope = try values.decodeIfPresent(KnowledgeScope.self, forKey: .knowledgeScope) ?? KnowledgeScope()
+        preferences = try values.decodeIfPresent(AssistantPreferences.self, forKey: .preferences) ?? AssistantPreferences()
+        updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt)
+        issue = try values.decodeIfPresent(String.self, forKey: .issue)
+        contextNote = try values.decodeIfPresent(String.self, forKey: .contextNote)
+        processedSpeech = try values.decodeIfPresent([UUID: String].self, forKey: .processedSpeech)
+    }
+}
+
+extension AssistantNote {
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        kind = try values.decode(NoteKind.self, forKey: .kind)
+        text = try values.decode(String.self, forKey: .text)
+        utteranceIDs = try values.decode([UUID].self, forKey: .utteranceIDs)
+        isUserEdited = try values.decodeIfPresent(Bool.self, forKey: .isUserEdited) ?? false
+        proposedUpdate = try values.decodeIfPresent(NoteProposal.self, forKey: .proposedUpdate)
+        revisions = try values.decodeIfPresent([String].self, forKey: .revisions) ?? []
+        revisionHistory = try values.decodeIfPresent([NoteRevision].self, forKey: .revisionHistory) ?? []
+        ownerUtteranceID = try values.decodeIfPresent(UUID.self, forKey: .ownerUtteranceID)
+        due = try values.decodeIfPresent(String.self, forKey: .due)
+        isConfirmed = try values.decodeIfPresent(Bool.self, forKey: .isConfirmed) ?? false
+        isCompleted = try values.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
+        needsReview = try values.decodeIfPresent(Bool.self, forKey: .needsReview) ?? false
+        sourceTexts = try values.decodeIfPresent([UUID: String].self, forKey: .sourceTexts)
+    }
+}
+
+extension AssistanceCard {
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        kind = try values.decode(AssistanceKind.self, forKey: .kind)
+        question = try values.decode(String.self, forKey: .question)
+        text = try values.decode(String.self, forKey: .text)
+        status = try values.decode(AssistanceStatus.self, forKey: .status)
+        utteranceIDs = try values.decode([UUID].self, forKey: .utteranceIDs)
+        isDismissed = try values.decodeIfPresent(Bool.self, forKey: .isDismissed) ?? false
+        isAsked = try values.decodeIfPresent(Bool.self, forKey: .isAsked) ?? false
+        knowledge = try values.decodeIfPresent([KnowledgePassage].self, forKey: .knowledge) ?? []
+        sourceTexts = try values.decodeIfPresent([UUID: String].self, forKey: .sourceTexts)
+        contextNote = try values.decodeIfPresent(String.self, forKey: .contextNote)
+    }
+}
+
+extension AssistantExchange {
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        question = try values.decode(String.self, forKey: .question)
+        text = try values.decode(String.self, forKey: .text)
+        status = try values.decode(AnswerStatus.self, forKey: .status)
+        utteranceIDs = try values.decode([UUID].self, forKey: .utteranceIDs)
+        knowledge = try values.decodeIfPresent([KnowledgePassage].self, forKey: .knowledge) ?? []
+        sourceTexts = try values.decodeIfPresent([UUID: String].self, forKey: .sourceTexts)
+        contextNote = try values.decodeIfPresent(String.self, forKey: .contextNote)
+    }
+}
+
+/// Autonomous meeting assistance; inference is an external, replaceable boundary.
+public actor MeetingAssistant {
+    private let model: any AssistantGenerating
+    private let knowledgeLibrary: KnowledgeLibrary?
+    private var state = AssistantState() {
+        didSet { schedulePublication() }
+    }
+    private var observers: [UUID: AsyncStream<AssistantState>.Continuation] = [:]
+    private var publicationScheduled = false
+    private var generation = UUID()
+    private var questionGeneration = UUID()
+    private var latestSpeech: [UUID: String] = [:]
+    private var sourceRevision = 0
+
+    deinit { for observer in observers.values { observer.finish() } }
+
+    public init(model: any AssistantGenerating, knowledgeLibrary: KnowledgeLibrary? = nil, initialState: AssistantState = AssistantState(), initialMeeting: MeetingRecord? = nil) {
+        self.model = model
+        self.knowledgeLibrary = knowledgeLibrary
+        var restored = initialState
+        for index in restored.conversation.indices where restored.conversation[index].status == .preparing {
+            restored.conversation[index].status = .failed
+            restored.conversation[index].text = "上次回答未完成，请重新提问。"
+            restored.revision += 1
+        }
+        for index in restored.assistance.indices where restored.assistance[index].status == .preparing {
+            restored.assistance[index].status = .failed
+            restored.assistance[index].text = "上次答案准备未完成，可重新准备。"
+            restored.revision += 1
+        }
+        if let initialMeeting {
+            let current = Dictionary(initialMeeting.utterances.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+            latestSpeech = current
+            for index in restored.notes.indices {
+                if let sources = restored.notes[index].sourceTexts, sources.contains(where: { current[$0.key] != $0.value }) {
+                    restored.notes[index].needsReview = true
+                    restored.notes[index].isConfirmed = false
+                    restored.revision += 1
+                }
+            }
+            for index in restored.assistance.indices where restored.assistance[index].status == .ready && !restored.assistance[index].utteranceIDs.isEmpty {
+                let pins = restored.assistance[index].sourceTexts
+                if pins == nil || restored.assistance[index].utteranceIDs.contains(where: { current[$0] == nil || current[$0] != pins?[$0] }) {
+                    restored.assistance[index].status = .stale; restored.revision += 1
+                }
+            }
+            for index in restored.conversation.indices where restored.conversation[index].status == .ready && !restored.conversation[index].utteranceIDs.isEmpty {
+                let pins = restored.conversation[index].sourceTexts
+                if pins == nil || restored.conversation[index].utteranceIDs.contains(where: { current[$0] == nil || current[$0] != pins?[$0] }) {
+                    restored.conversation[index].status = .stale; restored.revision += 1
+                }
+            }
+        }
+        self.state = restored
+    }
+
+    public func snapshot() -> AssistantState { state }
+
+    public func updates() -> AsyncStream<AssistantState> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<AssistantState>.makeStream(bufferingPolicy: .bufferingNewest(16))
+        continuation.yield(state)
+        observers[id] = continuation
+        continuation.onTermination = { @Sendable [weak self] _ in Task { await self?.removeObserver(id) } }
+        return stream
+    }
+
+    private func removeObserver(_ id: UUID) { observers[id] = nil }
+
+    private func schedulePublication() {
+        guard !publicationScheduled else { return }
+        publicationScheduled = true
+        Task { [weak self] in await self?.publishState() }
+    }
+
+    private func publishState() {
+        publicationScheduled = false
+        for observer in observers.values { observer.yield(state) }
+    }
+
+    public func dismissAssistance(_ id: UUID) {
+        guard let index = state.assistance.firstIndex(where: { $0.id == id }) else { return }
+        state.assistance[index].isDismissed = true
+        state.revision += 1
+    }
+
+    public func markAsked(_ id: UUID) {
+        guard let index = state.assistance.firstIndex(where: { $0.id == id && $0.kind == .followUp }) else { return }
+        state.assistance[index].isAsked = true
+        state.revision += 1
+    }
+
+    public func retryAssistance(_ id: UUID, in meeting: MeetingRecord) async {
+        guard state.preferences.questionsEnabled, !state.suggestionsPaused,
+              let index = state.assistance.firstIndex(where: { $0.id == id && $0.kind == .question && !$0.isDismissed && $0.status != .preparing }) else { return }
+        let current = Dictionary(meeting.utterances.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+        if current != latestSpeech { generation = UUID(); sourceRevision += 1; latestSpeech = current }
+        state.assistance[index].status = .preparing
+        state.assistance[index].text = "正在结合当前会议与所选资料重新准备答案…"
+        state.revision += 1
+        await prepareUnansweredQuestions(in: meeting, request: generation, only: id)
+    }
+
+    public func setSuggestionsPaused(_ paused: Bool) {
+        state.suggestionsPaused = paused
+        if paused {
+            for index in state.assistance.indices where state.assistance[index].status == .preparing {
+                state.assistance[index].status = .stale
+            }
+        }
+        state.revision += 1
+    }
+
+    public func setPreferences(_ preferences: AssistantPreferences) {
+        guard preferences != state.preferences else { return }
+        state.preferences = preferences
+        state.processedSpeech = nil
+        if !preferences.questionsEnabled {
+            for index in state.assistance.indices where state.assistance[index].status == .preparing {
+                state.assistance[index].status = .stale
+            }
+        }
+        state.revision += 1
+    }
+
+    public func setKnowledgeScope(_ scope: KnowledgeScope) {
+        guard scope != state.knowledgeScope else { return }
+        state.knowledgeScope = scope
+        state.processedSpeech = nil
+        generation = UUID()
+        cancelQuestion()
+        for index in state.conversation.indices where state.conversation[index].status == .ready {
+            state.conversation[index].status = .stale
+        }
+        for index in state.assistance.indices where state.assistance[index].status == .ready || state.assistance[index].status == .preparing {
+            state.assistance[index].status = .stale
+        }
+        state.revision += 1
+    }
+
+    public func cancelQuestion() {
+        state.revision += 1
+        questionGeneration = UUID()
+        for index in state.conversation.indices where state.conversation[index].status == .preparing {
+            state.conversation[index].status = .cancelled
+        }
+    }
+
+    public func refreshKnowledgeSources() async {
+        for answer in state.conversation where answer.status == .ready {
+            guard !(await knowledgeIsCurrent(answer.knowledge)) else { continue }
+            if let index = state.conversation.firstIndex(where: { $0.id == answer.id && $0.status == .ready && $0.knowledge == answer.knowledge }) {
+                state.conversation[index].status = .stale
+                state.revision += 1
+            }
+        }
+        for card in state.assistance where card.status == .ready {
+            guard !(await knowledgeIsCurrent(card.knowledge)) else { continue }
+            if let index = state.assistance.firstIndex(where: { $0.id == card.id && $0.status == .ready && $0.knowledge == card.knowledge }) {
+                state.assistance[index].status = .stale
+                state.revision += 1
+            }
+        }
+    }
+
+    public func ask(_ text: String, in meeting: MeetingRecord, selectedUtteranceID: UUID? = nil) async {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        cancelQuestion()
+        let request = questionGeneration
+        let sourcesAtRequest = sourceRevision
+        let id = UUID()
+        state.conversation.append(AssistantExchange(id: id, question: text, text: "", status: .preparing, utteranceIDs: []))
+        state.revision += 1
+        do {
+            let selection = meeting.speechEvidence(for: selectedUtteranceID)
+            let selectedText = selection.utterance?.text ?? ""
+            let knowledge = try await knowledgeLibrary?.search(text + " " + selectedText, scope: state.knowledgeScope) ?? []
+            guard questionGeneration == request, !Task.isCancelled else { return }
+            let question = AssistantQuestion(text: text, selectedUtteranceID: selectedUtteranceID,
+                selectedUtterance: selection.utterance, selectionRequiresReview: selection.status == .superseded || selection.status == .revised)
+            let output = try await model.generate(AssistantContext(meeting: meeting, notes: state.notes, assistance: state.assistance, suggestionsPaused: state.suggestionsPaused, question: question, knowledge: knowledge))
+            let currentKnowledge = await knowledgeIsCurrent(knowledge)
+            guard questionGeneration == request, !Task.isCancelled,
+                  let index = state.conversation.firstIndex(where: { $0.id == id }) else { return }
+            var evidence = meeting.utterances
+            if let selected = selection.utterance, !evidence.contains(where: { $0.id == selected.id }) { evidence.append(selected) }
+            let available = Set(evidence.map(\.id))
+            if let answer = output.answer {
+                state.conversation[index].contextNote = output.contextNote
+                let referencesValid = Set(answer.utteranceIDs).isSubset(of: available)
+                    && Set(answer.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
+                let hasEvidence = !answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty
+                let topicMatches = Self.answerAddressesQuestion(answer.text, question: text)
+                let sourceTexts = evidence.map(\.text) + knowledge.map(\.text)
+                let unsupportedConflictSelection = Self.selectsUnprioritizedConflict(answer.text, question: text, sources: sourceTexts)
+                let valid = referencesValid && hasEvidence && (answer.status != .ready || topicMatches) && !unsupportedConflictSelection
+                let explainsMissingEvidence = referencesValid && answer.status == .insufficientEvidence
+                    && !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let safeText: String
+                if answer.status == .ready && !topicMatches {
+                    safeText = Self.missingTopicExplanation(for: text)
+                } else if unsupportedConflictSelection {
+                    safeText = Self.unprioritizedConflictExplanation
+                } else {
+                    safeText = answer.text
+                }
+                state.conversation[index].text = (answer.status == .ready && !topicMatches) || unsupportedConflictSelection || valid || explainsMissingEvidence
+                    ? safeText : "缺少可核对的来源，请补充资料或确认现场信息。"
+                state.conversation[index].status = valid && answer.status == .ready ? .ready : .insufficientEvidence
+                if valid && !currentKnowledge { state.conversation[index].status = .stale }
+                if valid && question.selectionRequiresReview { state.conversation[index].status = .stale }
+                let requestSources = Dictionary(evidence.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+                if valid && sourceRevision != sourcesAtRequest && answer.utteranceIDs.contains(where: { latestSpeech[$0] != requestSources[$0] }) {
+                    state.conversation[index].status = .stale
+                }
+                state.conversation[index].utteranceIDs = answer.utteranceIDs.filter { available.contains($0) }
+                state.conversation[index].knowledge = knowledge.filter { answer.passageIDs.contains($0.id) }
+                state.conversation[index].sourceTexts = Dictionary(evidence.filter { answer.utteranceIDs.contains($0.id) }.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+            } else {
+                state.conversation[index].text = "辅助服务未返回可用答案，可以重试。"
+                state.conversation[index].status = .failed
+            }
+            state.revision += 1
+        } catch {
+            guard questionGeneration == request, let index = state.conversation.firstIndex(where: { $0.id == id }) else { return }
+            state.conversation[index].status = Task.isCancelled ? .cancelled : .failed
+            state.conversation[index].text = Task.isCancelled ? "已取消" : error.localizedDescription
+            state.revision += 1
+        }
+    }
+
+    public func editNote(_ id: UUID, text: String) throws {
+        guard let index = state.notes.firstIndex(where: { $0.id == id }),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalidTransition }
+        state.notes[index].revisions.append(state.notes[index].text)
+        state.notes[index].text = text
+        state.notes[index].isUserEdited = true
+        state.notes[index].isConfirmed = false
+        state.revision += 1
+    }
+
+    public func confirmNote(_ id: UUID) throws {
+        guard let index = state.notes.firstIndex(where: { $0.id == id }) else { throw WorkspaceError.invalidTransition }
+        state.notes[index].isConfirmed = true
+        state.notes[index].needsReview = false
+        if !latestSpeech.isEmpty { state.notes[index].sourceTexts = latestSpeech.filter { state.notes[index].utteranceIDs.contains($0.key) } }
+        state.revision += 1
+    }
+
+    public func updateTask(_ id: UUID, ownerUtteranceID: UUID?, due: String?, confirmed: Bool, completed: Bool) throws {
+        guard let index = state.notes.firstIndex(where: { $0.id == id && $0.kind == .action }) else { throw WorkspaceError.invalidTransition }
+        let previous = state.notes[index]
+        if previous.ownerUtteranceID != ownerUtteranceID || previous.due != due || previous.isConfirmed != confirmed || previous.isCompleted != completed {
+            state.notes[index].revisionHistory.append(NoteRevision(id: UUID(), changedAt: Date(), kind: previous.kind, text: previous.text,
+                utteranceIDs: previous.utteranceIDs, ownerUtteranceID: previous.ownerUtteranceID, due: previous.due,
+                isConfirmed: previous.isConfirmed, isCompleted: previous.isCompleted, sourceTexts: previous.sourceTexts))
+        }
+        state.notes[index].ownerUtteranceID = ownerUtteranceID
+        state.notes[index].due = due
+        state.notes[index].isConfirmed = confirmed
+        state.notes[index].isCompleted = completed
+        state.notes[index].isUserEdited = true
+        if confirmed { try confirmNote(id) }
+        state.revision += 1
+    }
+
+    public func acceptNoteUpdate(_ id: UUID) throws {
+        guard let index = state.notes.firstIndex(where: { $0.id == id }),
+              let update = state.notes[index].proposedUpdate else { throw WorkspaceError.invalidTransition }
+        let previous = state.notes[index]
+        state.notes[index].revisionHistory.append(NoteRevision(id: UUID(), changedAt: Date(), kind: previous.kind, text: previous.text,
+            utteranceIDs: previous.utteranceIDs, ownerUtteranceID: previous.ownerUtteranceID, due: previous.due,
+            isConfirmed: previous.isConfirmed, isCompleted: previous.isCompleted, sourceTexts: previous.sourceTexts))
+        state.notes[index].revisions.append(state.notes[index].text)
+        state.notes[index].text = update.text
+        state.notes[index].kind = update.kind
+        state.notes[index].utteranceIDs = update.utteranceIDs
+        state.notes[index].ownerUtteranceID = update.ownerUtteranceID
+        state.notes[index].due = update.due
+        state.notes[index].proposedUpdate = nil
+        state.notes[index].isConfirmed = false
+        state.notes[index].sourceTexts = latestSpeech.isEmpty ? nil : latestSpeech.filter { update.utteranceIDs.contains($0.key) }
+        state.notes[index].needsReview = false
+        state.revision += 1
+    }
+
+    public func observe(_ meeting: MeetingRecord, forceRefresh: Bool = false) async {
+        sourceRevision += 1
+        latestSpeech = Dictionary(meeting.utterances.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+        for index in state.notes.indices {
+            if let sources = state.notes[index].sourceTexts,
+               sources.contains(where: { latestSpeech[$0.key] != $0.value }) {
+                state.notes[index].needsReview = true
+                state.notes[index].isConfirmed = false
+                state.revision += 1
+            }
+        }
+        for index in state.assistance.indices where state.assistance[index].status == .ready || state.assistance[index].status == .preparing {
+            if sourceChanged(state.assistance[index].sourceTexts, ids: state.assistance[index].utteranceIDs) {
+                state.assistance[index].status = .stale; state.revision += 1
+            }
+        }
+        for index in state.conversation.indices where state.conversation[index].status == .ready {
+            if sourceChanged(state.conversation[index].sourceTexts, ids: state.conversation[index].utteranceIDs) {
+                state.conversation[index].status = .stale; state.revision += 1
+            }
+        }
+        guard meeting.utterances.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
+        guard state.preferences.minutesEnabled || (!state.suggestionsPaused && (state.preferences.questionsEnabled || state.preferences.remindersEnabled)) else { return }
+        let pending = Set(meeting.utterances.filter { forceRefresh || state.processedSpeech?[$0.id] != $0.text }.map(\.id))
+        guard !pending.isEmpty else { return }
+        if state.preferences.questionsEnabled, !state.suggestionsPaused {
+            for speech in meeting.utterances.suffix(12) {
+                let text = speech.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard Self.isExplicitQuestion(text) else { continue }
+                guard !state.assistance.contains(where: {
+                    $0.kind == .question && (Self.questionKey($0.question) == Self.questionKey(text)
+                        || ($0.utteranceIDs.contains(speech.id) && $0.sourceTexts?[speech.id] == speech.text))
+                }) else { continue }
+                state.assistance.append(AssistanceCard(id: UUID(), kind: .question, question: text,
+                    text: "正在结合会议与所选资料准备答案…", status: .preparing, utteranceIDs: [speech.id], sourceTexts: [speech.id: speech.text]))
+                state.revision += 1
+            }
+        }
+        let request = UUID()
+        generation = request
+        do {
+            let query = meeting.utterances.suffix(12).map(\.text).joined(separator: " ")
+            let knowledge = try await knowledgeLibrary?.search(query, scope: state.knowledgeScope) ?? []
+            guard generation == request, !Task.isCancelled else { return }
+            var context = AssistantContext(meeting: meeting, notes: state.notes, assistance: state.assistance, suggestionsPaused: state.suggestionsPaused, knowledge: knowledge, preferences: state.preferences)
+            context.utteranceIDsToProcess = pending
+            let output = try await model.generate(context)
+            let currentKnowledge = await knowledgeIsCurrent(knowledge)
+            guard generation == request, !Task.isCancelled else { return }
+            guard currentKnowledge else {
+                for index in state.assistance.indices where state.assistance[index].status == .preparing {
+                    state.assistance[index].status = .stale
+                    state.assistance[index].text = "参考资料已变化，可重新准备答案。"
+                }
+                state.issue = "参考资料在整理期间已更新或移除，本次结果未采用；可重新整理。"
+                state.revision += 1
+                return
+            }
+            let available = Set(meeting.utterances.map(\.id))
+            let supported = (state.preferences.minutesEnabled ? output.notes : []).filter { proposal in
+                !proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !proposal.utteranceIDs.isEmpty && Set(proposal.utteranceIDs).isSubset(of: available)
+                && (proposal.ownerUtteranceID == nil || available.contains(proposal.ownerUtteranceID!))
+                && Self.yearsAreGrounded(in: proposal.text, sources: meeting.utterances.filter { proposal.utteranceIDs.contains($0.id) }.map(\.text))
+                && (!(proposal.kind == .action || proposal.kind == .decision)
+                    || meeting.utterances.contains { proposal.utteranceIDs.contains($0.id) && !Self.isQuestionOnly($0.text) })
+            }
+            let previousIDs = Set(state.notes.map(\.id))
+            for candidate in supported {
+                var proposal = candidate
+                if let due = proposal.due,
+                   !meeting.utterances.contains(where: { proposal.utteranceIDs.contains($0.id) && $0.text.contains(due) && !due.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    proposal.due = nil
+                }
+                let related = state.notes.indices.filter {
+                    previousIDs.contains(state.notes[$0].id) && state.notes[$0].kind == proposal.kind && Set(state.notes[$0].utteranceIDs) == Set(proposal.utteranceIDs)
+                }
+                let index = proposal.id.flatMap { id in state.notes.firstIndex { $0.id == id } }
+                    ?? related.first(where: { state.notes[$0].text == proposal.text })
+                    ?? (related.count == 1 ? related.first : nil)
+                if let index {
+                    if state.notes[index].text == proposal.text && state.notes[index].ownerUtteranceID == proposal.ownerUtteranceID && state.notes[index].due == proposal.due { continue }
+                    if state.notes[index].isUserEdited || state.notes[index].isConfirmed || state.notes[index].needsReview {
+                        state.notes[index].proposedUpdate = proposal
+                    } else {
+                        state.notes[index].revisions.append(state.notes[index].text)
+                        state.notes[index].text = proposal.text
+                        state.notes[index].kind = proposal.kind
+                        state.notes[index].utteranceIDs = proposal.utteranceIDs
+                        state.notes[index].ownerUtteranceID = proposal.ownerUtteranceID
+                        state.notes[index].due = proposal.due
+                    }
+                } else {
+                    state.notes.append(AssistantNote(id: UUID(), kind: proposal.kind, text: proposal.text, utteranceIDs: proposal.utteranceIDs, ownerUtteranceID: proposal.ownerUtteranceID, due: proposal.due, sourceTexts: latestSpeech.filter { proposal.utteranceIDs.contains($0.key) }))
+                }
+            }
+            for proposal in output.assistance {
+                guard !state.suggestionsPaused else { break }
+                guard proposal.kind == .question ? state.preferences.questionsEnabled : state.preferences.remindersEnabled else { continue }
+                if state.preferences.distraction == .less, proposal.kind != .question, proposal.priority != .important { continue }
+                guard !proposal.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let dismissedInSameContext = !proposal.utteranceIDs.isEmpty && state.assistance.contains { card in
+                    card.isDismissed && card.kind == proposal.kind
+                        && Set(card.utteranceIDs) == Set(proposal.utteranceIDs)
+                        && Set(card.knowledge.map(\.id)) == Set(proposal.passageIDs)
+                        && card.sourceTexts != nil && !sourceChanged(card.sourceTexts, ids: card.utteranceIDs)
+                }
+                guard !dismissedInSameContext else { continue }
+                let valid = !proposal.utteranceIDs.isEmpty && Set(proposal.utteranceIDs).isSubset(of: available)
+                    && Set(proposal.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
+                let lacksAnswer = proposal.kind == .question && (proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || Self.questionKey(proposal.text) == Self.questionKey(proposal.question))
+                let card = AssistanceCard(
+                    id: UUID(), kind: proposal.kind, question: proposal.question,
+                    text: valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。",
+                    status: valid ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
+                    utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
+                    knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },
+                    sourceTexts: latestSpeech.filter { proposal.utteranceIDs.contains($0.key) }, contextNote: output.contextNote
+                )
+                if let index = state.assistance.firstIndex(where: {
+                    $0.id == proposal.id || ($0.kind == proposal.kind && Self.questionKey($0.question) == Self.questionKey(proposal.question))
+                    || ($0.kind == .question && proposal.kind == .question && $0.status == .preparing && !Set($0.utteranceIDs).isDisjoint(with: proposal.utteranceIDs))
+                }) {
+                    if !state.assistance[index].isDismissed {
+                        if state.assistance[index].status == .preparing { state.assistance[index].question = proposal.question }
+                        state.assistance[index].text = card.text
+                        state.assistance[index].status = card.status
+                        state.assistance[index].utteranceIDs = card.utteranceIDs
+                        state.assistance[index].knowledge = card.knowledge
+                        state.assistance[index].sourceTexts = card.sourceTexts
+                        state.assistance[index].contextNote = card.contextNote
+                    }
+                } else { state.assistance.append(card) }
+            }
+            await prepareUnansweredQuestions(in: meeting, request: request)
+            guard generation == request, !Task.isCancelled else { return }
+            state.updatedAt = Date()
+            state.contextNote = output.contextNote
+            let completed = output.processedUtteranceIDs ?? (output.issue == nil ? pending : [])
+            var processed = (state.processedSpeech ?? [:]).filter { available.contains($0.key) }
+            for speech in meeting.utterances where pending.contains(speech.id) && completed.contains(speech.id) { processed[speech.id] = speech.text }
+            state.processedSpeech = processed
+            state.issue = !state.preferences.minutesEnabled || supported.count == output.notes.count ? nil : "部分纪要缺少可核对的事实依据，或把提问当作已确定事项，未采用。"
+            if let issue = output.issue { state.issue = [state.issue, issue].compactMap { $0 }.joined(separator: "\n") }
+            state.revision += 1
+        } catch {
+            guard generation == request, !Task.isCancelled else { return }
+            for index in state.assistance.indices where state.assistance[index].status == .preparing {
+                state.assistance[index].status = .failed
+                state.assistance[index].text = error.localizedDescription
+            }
+            state.issue = error.localizedDescription
+            state.revision += 1
+        }
+    }
+
+    private static func questionKey(_ text: String) -> String {
+        text.lowercased().components(separatedBy: .punctuationCharacters.union(.whitespacesAndNewlines)).joined()
+    }
+
+    /// A constrained JSON response can still be semantically off-topic. Keep
+    /// obviously unrelated "ready" answers from being presented as facts for
+    /// amount/cost questions; an evidence gap is safer and actionable.
+    private static func answerAddressesQuestion(_ answer: String, question: String) -> Bool {
+        let question = question.lowercased()
+        let answer = answer.lowercased()
+        let amountTerms = ["金额", "费用", "收费", "报价", "成本", "价格", "多少钱", "amount", "fee", "cost", "price"]
+        guard amountTerms.contains(where: question.contains) else { return true }
+        let missingTerms = ["没有", "未提供", "缺少", "无法确定", "尚未确认", "待补充", "不足", "not provided", "unknown", "insufficient"]
+        return amountTerms.contains(where: answer.contains) || missingTerms.contains(where: answer.contains)
+    }
+
+    private static func missingTopicExplanation(for question: String) -> String {
+        let topic = question.localizedCaseInsensitiveContains("金额") || question.localizedCaseInsensitiveContains("amount") ? "金额" : "费用或金额"
+        return "现有会议与资料未提供\(topic)依据，暂不能确定；请补充报价或计费条款。"
+    }
+
+    private static let unprioritizedConflictExplanation =
+        "两份资料的要求不一致，现有内容没有说明适用优先级或生效范围，不能确定应按哪份执行；请确认版本或签署依据。"
+
+    private static func selectsUnprioritizedConflict(_ answer: String, question: String, sources: [String]) -> Bool {
+        let question = question.lowercased()
+        let conflictTerms = ["冲突", "不一致", "哪份", "哪个版本", "which version", "conflict"]
+        guard conflictTerms.contains(where: question.contains) else { return false }
+        let answer = answer.lowercased()
+        let selectionTerms = ["应按", "按…执行", "按补充", "优先执行", "should follow", "use the supplemental", "execute"]
+        guard selectionTerms.contains(where: answer.contains) else { return false }
+        let priorityTerms = ["优先级", "以…为准", "以...为准", "取代", "替代", "最新版本", "签署日期", "生效", "effective", "supersedes", "priority"]
+        return !priorityTerms.contains(where: { term in sources.contains { $0.localizedCaseInsensitiveContains(term) } })
+    }
+
+    private static func yearsAreGrounded(in text: String, sources: [String]) -> Bool {
+        func years(_ text: String) -> Set<String> {
+            let digits: [Character: Character] = ["〇": "0", "零": "0", "一": "1", "二": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9"]
+            let normalized = String(text.map { digits[$0] ?? $0 })
+            guard let expression = try? NSRegularExpression(pattern: "(?<![0-9])[12][0-9]{3}(?=\\s*年|[-/][0-9]{1,2}[-/][0-9]{1,2})") else { return [] }
+            return Set(expression.matches(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)).compactMap {
+                Range($0.range, in: normalized).map { String(normalized[$0]) }
+            })
+        }
+        return years(text).isSubset(of: sources.reduce(into: Set<String>()) { $0.formUnion(years($1)) })
+    }
+
+    private static func isExplicitQuestion(_ text: String) -> Bool {
+        guard text.count >= 2 else { return false }
+        if text.contains("？") || text.contains("?") { return true }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "。.,，!！…\"“”'")))
+        if words.hasSuffix("吗") { return true }
+        return words.range(of: "^(can|could|should|would|will|do|does|did|is|are|was|were|has|have)\\s+(we|you|i|it|they|he|she|this|that|there|the)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static func isQuestionOnly(_ text: String) -> Bool {
+        let sentences = text.split { "。.!！\n".contains($0) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return !sentences.isEmpty && sentences.allSatisfy { $0.contains("？") || $0.contains("?") || Self.isExplicitQuestion($0) }
+    }
+
+    private func prepareUnansweredQuestions(in meeting: MeetingRecord, request: UUID, only id: UUID? = nil) async {
+        let pending = state.assistance.filter { $0.kind == .question && $0.status == .preparing && !$0.isDismissed && (id == nil || $0.id == id) }
+        let available = Set(meeting.utterances.map(\.id))
+        for card in pending {
+            guard generation == request, !Task.isCancelled, !state.suggestionsPaused, state.preferences.questionsEnabled else { return }
+            do {
+                let knowledge = try await knowledgeLibrary?.search(card.question, scope: state.knowledgeScope) ?? []
+                guard generation == request, !Task.isCancelled else { return }
+                let selected = card.utteranceIDs.first.flatMap { id in meeting.utterances.first { $0.id == id } }
+                let question = AssistantQuestion(text: card.question, selectedUtteranceID: selected?.id, selectedUtterance: selected)
+                let output = try await model.generate(AssistantContext(meeting: meeting, notes: state.notes, assistance: state.assistance,
+                    suggestionsPaused: state.suggestionsPaused, question: question, knowledge: knowledge, preferences: state.preferences))
+                let currentKnowledge = await knowledgeIsCurrent(knowledge)
+                guard generation == request, !Task.isCancelled, !state.suggestionsPaused, state.preferences.questionsEnabled,
+                      let index = state.assistance.firstIndex(where: { $0.id == card.id && !$0.isDismissed && $0.status == .preparing }) else { continue }
+                guard let answer = output.answer else {
+                    state.assistance[index].status = .failed
+                    state.assistance[index].text = "辅助服务未返回可用答案，可重试准备。"
+                    state.revision += 1
+                    continue
+                }
+                let referencesValid = Set(answer.utteranceIDs).isSubset(of: available)
+                    && Set(answer.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
+                let supported = referencesValid && (!answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty)
+                let explainsMissing = referencesValid && answer.status == .insufficientEvidence
+                state.assistance[index].text = supported || explainsMissing ? answer.text : "缺少可核对的来源，请补充资料或确认现场信息。"
+                state.assistance[index].status = supported && answer.status == .ready ? .ready : .insufficientEvidence
+                if !currentKnowledge { state.assistance[index].status = .stale }
+                var seen = Set<UUID>()
+                state.assistance[index].utteranceIDs = (card.utteranceIDs + answer.utteranceIDs.filter { available.contains($0) }).filter { seen.insert($0).inserted }
+                state.assistance[index].sourceTexts = latestSpeech.filter { state.assistance[index].utteranceIDs.contains($0.key) }
+                state.assistance[index].knowledge = knowledge.filter { answer.passageIDs.contains($0.id) }
+                state.assistance[index].contextNote = output.contextNote
+                state.revision += 1
+            } catch {
+                guard generation == request, !Task.isCancelled,
+                      let index = state.assistance.firstIndex(where: { $0.id == card.id && !$0.isDismissed && $0.status == .preparing }) else { continue }
+                state.assistance[index].status = .failed
+                state.assistance[index].text = error.localizedDescription
+                state.revision += 1
+            }
+        }
+    }
+
+    private func knowledgeIsCurrent(_ passages: [KnowledgePassage]) async -> Bool {
+        guard let knowledgeLibrary else { return true }
+        for passage in passages {
+            if await knowledgeLibrary.resolve(passage.id).status != .current { return false }
+        }
+        return true
+    }
+
+    private func sourceChanged(_ pins: [UUID: String]?, ids: [UUID]) -> Bool {
+        guard !ids.isEmpty else { return false }
+        guard let pins else { return true }
+        return ids.contains { latestSpeech[$0] == nil || latestSpeech[$0] != pins[$0] }
+    }
+}

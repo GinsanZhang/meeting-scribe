@@ -1,0 +1,278 @@
+import Foundation
+import AVFoundation
+
+public enum ArchiveError: Error, Equatable, LocalizedError {
+    case audioUnavailable
+    case invalidAudio
+
+    public var errorDescription: String? {
+        switch self {
+        case .audioUnavailable: "这段语音尚未保存或已被清理"
+        case .invalidAudio: "语音时间范围或音频格式无效"
+        }
+    }
+}
+
+public struct ArchiveListing: Sendable {
+    public let records: [MeetingRecord]
+    public let unreadableCount: Int
+}
+public struct ArchivedMeeting: Sendable {
+    public let record: MeetingRecord
+    public let assistant: AssistantState
+}
+
+public enum AudioRetentionPolicy: Codable, Equatable, Sendable { case keepForever, days(Int) }
+
+/// Persistent local records, accessed through the same API after app restarts.
+public actor MeetingArchive {
+    private let directory: URL
+
+    public init(directory: URL) throws {
+        self.directory = directory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("audio"), withIntermediateDirectories: true)
+    }
+
+    public func save(_ record: MeetingRecord) throws {
+        if FileManager.default.fileExists(atPath: recordURL(record.id).path) {
+            guard (try load(record.id).revision ?? 0) <= (record.revision ?? 0) else { return }
+        }
+        let data = try JSONEncoder().encode(record)
+        try data.write(to: recordURL(record.id), options: .atomic)
+    }
+
+    public func load(_ id: UUID) throws -> MeetingRecord {
+        try JSONDecoder().decode(MeetingRecord.self, from: Data(contentsOf: recordURL(id)))
+    }
+
+    public func open(_ id: UUID) throws -> ArchivedMeeting {
+        ArchivedMeeting(record: try load(id), assistant: try loadAssistant(for: id))
+    }
+
+    public func saveAssistant(_ state: AssistantState, for id: UUID) throws {
+        _ = try load(id)
+        guard try loadAssistant(for: id).revision <= state.revision else { return }
+        let folder = directory.appendingPathComponent("assistant")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(state).write(to: folder.appendingPathComponent(id.uuidString).appendingPathExtension("json"), options: .atomic)
+    }
+
+    public func loadAssistant(for id: UUID) throws -> AssistantState {
+        let url = directory.appendingPathComponent("assistant").appendingPathComponent(id.uuidString).appendingPathExtension("json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return AssistantState() }
+        return try JSONDecoder().decode(AssistantState.self, from: Data(contentsOf: url))
+    }
+
+    public func list(query: String = "", since: Date? = nil, until: Date? = nil) throws -> ArchiveListing {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let ids = files.filter { $0.pathExtension == "json" }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
+        var readable: [MeetingRecord] = []
+        var unreadable = 0
+        for id in ids {
+            do { readable.append(try load(id)) }
+            catch { unreadable += 1 }
+        }
+        let records = readable.filter { record in
+            if let since, (record.startedAt ?? .distantPast) < since { return false }
+            if let until, (record.startedAt ?? .distantFuture) > until { return false }
+            if query.isEmpty || record.title.localizedCaseInsensitiveContains(query) { return true }
+            if record.utterances.contains(where: { $0.text.localizedCaseInsensitiveContains(query) || $0.speaker.name.localizedCaseInsensitiveContains(query) }) { return true }
+            return (try? loadAssistant(for: record.id).notes.contains { $0.text.localizedCaseInsensitiveContains(query) }) == true
+        }.sorted { ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast) }
+        return ArchiveListing(records: records, unreadableCount: unreadable)
+    }
+
+    public func recover(_ id: UUID) throws -> MeetingRecord {
+        var record = try load(id)
+        guard [.recording, .loading, .finishing].contains(record.phase) else { return record }
+        var audioDuration: TimeInterval = 0
+        for source in [AudioSource.microphone, .system] {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: audioURL(id, source: source).path)
+            let end = ((attributes?[.size] as? NSNumber)?.doubleValue ?? 0) / 64_000
+            audioDuration = max(audioDuration, end)
+            let start = record.utterances.filter { $0.source == source }.map(\.end).max() ?? 0
+            if end > start + 0.05,
+               !(record.processingIssues ?? []).contains(where: { $0.kind == .transcription && $0.source == source && $0.start <= start && $0.end >= end }) {
+                if record.processingIssues == nil { record.processingIssues = [] }
+                record.processingIssues?.append(MeetingProcessingIssue(id: UUID(), kind: .transcription, source: source,
+                    start: start, end: end, message: "上次退出时此区间尚未完成转录，原音已保存，可回听核对。"))
+            }
+        }
+        let duration = max(audioDuration, record.utterances.map(\.end).max() ?? 0)
+        record.endedAt = record.startedAt?.addingTimeInterval(duration)
+        record.phase = .review
+        record.failureMessage = "上次录制未正常结束，已恢复保存的内容；未保存的部分无法还原。"
+        record.advanceRevision()
+        try save(record)
+        return record
+    }
+
+    public func finalize(_ id: UUID, projectID: UUID? = nil) throws -> MeetingRecord {
+        var record = try load(id)
+        guard record.phase == .review || record.phase == .archived else { throw WorkspaceError.invalidTransition }
+        record.phase = .archived
+        record.projectID = projectID
+        record.advanceRevision()
+        try save(record)
+        return record
+    }
+
+    public func retentionPolicy() throws -> AudioRetentionPolicy {
+        let url = directory.appendingPathComponent("retention.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return .keepForever }
+        return try JSONDecoder().decode(AudioRetentionPolicy.self, from: Data(contentsOf: url))
+    }
+
+    public func setRetentionPolicy(_ policy: AudioRetentionPolicy) throws {
+        if case .days(let days) = policy, days < 1 || days > 3_650 { throw WorkspaceError.invalidTransition }
+        try JSONEncoder().encode(policy).write(to: directory.appendingPathComponent("retention.json"), options: .atomic)
+    }
+
+    public func cleanExpiredAudio(at date: Date) throws -> [UUID] {
+        guard case .days(let days) = try retentionPolicy(), days > 0, days <= 3_650 else { return [] }
+        let cutoff = date.addingTimeInterval(-Double(days) * 86_400)
+        let expired = try list().records.filter { $0.phase == .archived && $0.audioRemovedAt == nil && $0.endedAt.map { $0 < cutoff } == true }
+        for record in expired { try removeAudio(record.id, at: date) }
+        return expired.map(\.id)
+    }
+
+    public func removeAudio(_ id: UUID, at date: Date) throws {
+        var record = try load(id)
+        guard [.review, .archived, .failed, .cancelled].contains(record.phase) else { throw WorkspaceError.invalidTransition }
+        for source in [AudioSource.microphone, .system] {
+            let url = audioURL(id, source: source)
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+        let previews = directory.appendingPathComponent("previews").appendingPathComponent(id.uuidString)
+        if FileManager.default.fileExists(atPath: previews.path) { try FileManager.default.removeItem(at: previews) }
+        record.audioRemovedAt = date
+        record.advanceRevision()
+        try save(record)
+    }
+
+    public func moveToTrash(_ id: UUID) throws {
+        let record = try load(id)
+        guard [.review, .archived, .failed, .cancelled, .preparing].contains(record.phase) else { throw WorkspaceError.invalidTransition }
+        let folder = directory.appendingPathComponent("trash").appendingPathComponent(id.uuidString)
+        guard !FileManager.default.fileExists(atPath: folder.path) else { throw WorkspaceError.invalidTransition }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do { try moveAssets(trashAssets(id, folder: folder)) }
+        catch {
+            if (try? FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty) == true { try? FileManager.default.removeItem(at: folder) }
+            throw error
+        }
+    }
+
+    public func restoreFromTrash(_ id: UUID) throws {
+        let folder = directory.appendingPathComponent("trash").appendingPathComponent(id.uuidString)
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("record.json").path),
+              !FileManager.default.fileExists(atPath: recordURL(id).path) else { throw WorkspaceError.invalidTransition }
+        try moveAssets(trashAssets(id, folder: folder).map { ($0.1, $0.0) })
+        try FileManager.default.removeItem(at: folder)
+    }
+
+    public func trashedMeetings() throws -> [MeetingRecord] {
+        let root = directory.appendingPathComponent("trash")
+        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).map {
+            try JSONDecoder().decode(MeetingRecord.self, from: Data(contentsOf: $0.appendingPathComponent("record.json")))
+        }
+    }
+
+    private func trashAssets(_ id: UUID, folder: URL) -> [(URL, URL)] {
+        [AudioSource.microphone, .system].map { (audioURL(id, source: $0), folder.appendingPathComponent("\($0.rawValue).pcm")) } + [
+            (directory.appendingPathComponent("assistant/\(id.uuidString).json"), folder.appendingPathComponent("assistant.json")),
+            (directory.appendingPathComponent("previews/\(id.uuidString)"), folder.appendingPathComponent("previews")),
+            (recordURL(id), folder.appendingPathComponent("record.json"))
+        ]
+    }
+
+    private func moveAssets(_ pairs: [(URL, URL)]) throws {
+        var moved: [(URL, URL)] = []
+        do {
+            for (source, destination) in pairs where FileManager.default.fileExists(atPath: source.path) {
+                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: source, to: destination)
+                moved.append((source, destination))
+            }
+        } catch {
+            for (source, destination) in moved.reversed() { try? FileManager.default.moveItem(at: destination, to: source) }
+            throw error
+        }
+    }
+
+    /// Audio is stored as 16 kHz mono little-endian float PCM, one track per source.
+    public func appendAudio(_ samples: [Float], source: AudioSource, at time: TimeInterval, to id: UUID) throws {
+        guard time.isFinite, time >= 0, time < Double(Int64.max / 64_000),
+              samples.allSatisfy(\.isFinite) else { throw ArchiveError.invalidAudio }
+        let url = audioURL(id, source: source)
+        if !FileManager.default.fileExists(atPath: url.path) { try Data().write(to: url) }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64((time * 16_000).rounded()) * 4)
+        let data = samples.map { $0.bitPattern.littleEndian }.withUnsafeBytes { Data($0) }
+        try handle.write(contentsOf: data)
+    }
+
+    public func audioSamples(for utterance: Utterance, in id: UUID) throws -> [Float] {
+        guard utterance.start.isFinite, utterance.end.isFinite,
+              utterance.start >= 0, utterance.end > utterance.start,
+              utterance.end < Double(Int64.max / 64_000) else { throw ArchiveError.invalidAudio }
+        let url = audioURL(id, source: utterance.source)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw ArchiveError.audioUnavailable }
+        let start = Int((utterance.start * 16_000).rounded())
+        let count = Int((utterance.end * 16_000).rounded()) - start
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        guard UInt64((start + count) * 4) <= size else { throw ArchiveError.audioUnavailable }
+        try handle.seek(toOffset: UInt64(start * 4))
+        guard let data = try handle.read(upToCount: count * 4), data.count == count * 4 else {
+            throw ArchiveError.audioUnavailable
+        }
+        return data.withUnsafeBytes { bytes in
+            (0..<count).map { index in
+                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)))
+            }
+        }
+    }
+
+    public func playableClip(for utterance: Utterance, in id: UUID) throws -> URL {
+        let samples = try audioSamples(for: utterance, in: id)
+        let previews = directory.appendingPathComponent("previews").appendingPathComponent(id.uuidString)
+        try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+        let firstFrame = Int((utterance.start * 16_000).rounded())
+        let lastFrame = Int((utterance.end * 16_000).rounded())
+        let name = "\(utterance.id.uuidString)-\(utterance.source.rawValue)-\(firstFrame)-\(lastFrame)"
+        let url = previews.appendingPathComponent(name).appendingPathExtension("caf")
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = buffer.floatChannelData?[0] else { throw ArchiveError.invalidAudio }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { source in
+            if let base = source.baseAddress { channel.update(from: base, count: samples.count) }
+        }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: buffer)
+        return url
+    }
+
+    public func waveform(for utterance: Utterance, in id: UUID, bars: Int = 32) throws -> [Float] {
+        guard (1...256).contains(bars) else { throw ArchiveError.invalidAudio }
+        let samples = try audioSamples(for: utterance, in: id)
+        return (0..<bars).map { index in
+            let start = index * samples.count / bars
+            let end = (index + 1) * samples.count / bars
+            return samples[start..<end].map(abs).max() ?? 0
+        }
+    }
+
+    private func audioURL(_ id: UUID, source: AudioSource) -> URL {
+        directory.appendingPathComponent("audio").appendingPathComponent("\(id.uuidString)-\(source.rawValue).pcm")
+    }
+
+    private func recordURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent(id.uuidString).appendingPathExtension("json")
+    }
+}

@@ -5,7 +5,8 @@ let package = Package(
     name: "meeting-scribe",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "MeetingScribe", targets: ["MeetingScribe"])
+        .executable(name: "MeetingScribe", targets: ["MeetingScribe"]),
+        .library(name: "MeetingScribeCore", targets: ["MeetingScribeCore"])
     ],
     dependencies: [
         // Argmax Open-Source SDK (v1.0.0, 2026-05):
@@ -15,13 +16,17 @@ let package = Package(
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.0.0")
     ],
     targets: [
+        .target(name: "MeetingScribeCore"),
+        .testTarget(name: "MeetingScribeCoreTests", dependencies: ["MeetingScribeCore"]),
         .executableTarget(
             name: "MeetingScribe",
             dependencies: [
+                "MeetingScribeCore",
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
                 .product(name: "SpeakerKit", package: "argmax-oss-swift")
             ],
-            exclude: ["Resources/Info.plist"]
+            exclude: ["Resources/Info.plist"],
+            resources: [.process("Resources")]
         )
     ]
 )

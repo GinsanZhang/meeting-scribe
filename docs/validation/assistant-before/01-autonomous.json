@@ -1,0 +1,97 @@
+{
+  "assistance" : [
+    {
+      "id" : "6C1BD894-0ECF-4402-BE6A-6BF7D1D03457",
+      "isAsked" : false,
+      "isDismissed" : false,
+      "kind" : "followUp",
+      "knowledge" : [
+        {
+          "documentID" : "9D354A20-CDE5-4B58-9751-3BAA2E1EF6D6",
+          "id" : "8A163B49-55BF-490F-B801-32CDE68E41F8",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "十二月四日验收是否可行？",
+      "sourceTexts" : [
+        "2F4852B1-76D8-4634-92FB-ADBFBDA868BD",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "ready",
+      "text" : "根据验收条款，测试通过并取得客户书面确认后才可验收。当前测试结果是否已通过？",
+      "utteranceIDs" : [
+        "2F4852B1-76D8-4634-92FB-ADBFBDA868BD"
+      ]
+    }
+  ],
+  "conversation" : [
+
+  ],
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "9D354A20-CDE5-4B58-9751-3BAA2E1EF6D6"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+    {
+      "id" : "9FD8C205-B239-43E8-8FB7-A952B83417FD",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "action",
+      "needsReview" : false,
+      "ownerUtteranceID" : "9AC1FE1D-3F70-45EE-B650-1D87F9E3AE32",
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "9AC1FE1D-3F70-45EE-B650-1D87F9E3AE32",
+        "我负责测试，十二月三日提交测试结果。"
+      ],
+      "text" : "我将于十二月三日提交测试结果。",
+      "utteranceIDs" : [
+        "9AC1FE1D-3F70-45EE-B650-1D87F9E3AE32"
+      ]
+    },
+    {
+      "id" : "8CFB8693-1AE7-4990-93F1-D6870BFC1E66",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "openQuestion",
+      "needsReview" : false,
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "2F4852B1-76D8-4634-92FB-ADBFBDA868BD",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "text" : "十二月四日能进行验收吗？",
+      "utteranceIDs" : [
+        "2F4852B1-76D8-4634-92FB-ADBFBDA868BD"
+      ]
+    }
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 3,
+  "suggestionsPaused" : false,
+  "updatedAt" : 817772611.485142
+}

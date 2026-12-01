@@ -1,0 +1,5 @@
+Model: qwen2.5:7b
+Endpoint: isolated localhost:19144
+Sources: synthetic meeting and synthetic TXT only; no microphone or application data
+Checks: 现场问题未给出验收前提及依据不足状态; 验收回答遗漏已经明确的测试结果提交日期
+Results: /private/tmp/meeting-scribe-assistant-check/EFCD98EA-DB64-419D-AB08-DE8736A62129

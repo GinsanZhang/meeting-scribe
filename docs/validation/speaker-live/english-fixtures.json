@@ -1,0 +1,27 @@
+{
+  "source": "macOS built-in synthetic speech; no microphone",
+  "system": "ProductName:\t\tmacOS\nProductVersion:\t\t26.5.2\nBuildVersion:\t\t25F84",
+  "fixtures": [
+    {
+      "name": "daniel-a",
+      "voice": "Daniel",
+      "text": "We plan to finish testing before confirming the launch date. The test report is due on Wednesday morning, and the client must confirm acceptance.",
+      "audioSeconds": 8.4775,
+      "sha256": "0c2d465176edebee63a3e30dcc0bb5179b5b36b0d09431b3c0ad18e082342dc3"
+    },
+    {
+      "name": "daniel-b",
+      "voice": "Daniel",
+      "text": "The purpose of this meeting is to review delivery arrangements. We will collect the test results and list the questions that still need a decision.",
+      "audioSeconds": 7.671812,
+      "sha256": "6e304d689f6f298fd308abde50e264d3050a93fbb138998ebc167008256d29fe"
+    },
+    {
+      "name": "samantha-a",
+      "voice": "Samantha",
+      "text": "We plan to finish testing before confirming the launch date. The test report is due on Wednesday morning, and the client must confirm acceptance.",
+      "audioSeconds": 8.01325,
+      "sha256": "4320ed5fd7fbdaa0f281a69cac8778169d3e040d62afd67ddc9bee2fb0add07e"
+    }
+  ]
+}

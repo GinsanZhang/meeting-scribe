@@ -1,0 +1,5 @@
+Model: qwen2.5:7b
+Endpoint: isolated localhost:19144
+Sources: synthetic meeting and synthetic TXT only; no microphone or application data
+Checks: passed limited fixture checks; manual review still required
+Results: /private/tmp/meeting-scribe-assistant-check/83C53988-997B-41DB-AA1A-45D4FD0A3BBA

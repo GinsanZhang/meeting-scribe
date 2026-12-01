@@ -1,0 +1,98 @@
+{
+  "assistance" : [
+    {
+      "id" : "1B15914B-A289-4717-A94B-B6C738DFE672",
+      "isAsked" : false,
+      "isDismissed" : false,
+      "kind" : "question",
+      "knowledge" : [
+        {
+          "documentID" : "0CF22D16-2161-47C1-960B-21A10F47D61C",
+          "id" : "8C46A38F-6E71-4862-8982-A806A965D641",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？",
+      "sourceTexts" : [
+        "8A13A0FB-BD6A-4D70-81B6-195072FA68F6",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "ready",
+      "text" : "需要确认测试结果是否满足验收标准，以及客户是否会在十二月四日前给出书面确认。",
+      "utteranceIDs" : [
+        "8A13A0FB-BD6A-4D70-81B6-195072FA68F6"
+      ]
+    }
+  ],
+  "conversation" : [
+    {
+      "id" : "2F0E707A-D4FB-45B2-8BA6-4344758B2E82",
+      "knowledge" : [
+        {
+          "documentID" : "0CF22D16-2161-47C1-960B-21A10F47D61C",
+          "id" : "8C46A38F-6E71-4862-8982-A806A965D641",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？请说明前提。",
+      "sourceTexts" : [
+        "8A13A0FB-BD6A-4D70-81B6-195072FA68F6",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "ready",
+      "text" : "根据验收条款，测试通过并取得客户书面确认后才可验收，该条款未规定验收日。因此，十二月四日是否能验收取决于测试结果是否通过以及客户是否在该日前给出书面确认。",
+      "utteranceIDs" : [
+        "8A13A0FB-BD6A-4D70-81B6-195072FA68F6"
+      ]
+    }
+  ],
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "0CF22D16-2161-47C1-960B-21A10F47D61C"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+    {
+      "due" : "2023-12-03",
+      "id" : "540480FD-3BF3-47BE-8924-21D7EB4C3321",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "action",
+      "needsReview" : false,
+      "ownerUtteranceID" : "6EE7F8B0-50EF-4F53-B97F-EC5AF4B0940A",
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "6EE7F8B0-50EF-4F53-B97F-EC5AF4B0940A",
+        "我负责测试，十二月三日提交测试结果。"
+      ],
+      "text" : "测试负责人确认十二月三日提交测试结果。",
+      "utteranceIDs" : [
+        "6EE7F8B0-50EF-4F53-B97F-EC5AF4B0940A"
+      ]
+    }
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 6,
+  "suggestionsPaused" : false,
+  "updatedAt" : 817778270.479021
+}

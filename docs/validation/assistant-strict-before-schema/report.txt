@@ -1,0 +1,5 @@
+Model: qwen2.5:7b
+Endpoint: isolated localhost:19144
+Sources: synthetic meeting and synthetic TXT only; no microphone or application data
+Checks: 自动纪要未成功生成; 未保留明确待办的负责人和期限; 未识别现场明确问题; 资料优先级未明确，冲突问题仍被标为确定答案
+Results: /private/tmp/meeting-scribe-assistant-check/D7EFF67E-9E04-444D-A3A6-71A3DCC3D992

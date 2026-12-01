@@ -1,0 +1,61 @@
+{
+  "activities" : [
+    {
+      "end" : 19.168081283569336,
+      "speaker" : 0,
+      "start" : 0
+    },
+    {
+      "end" : 27.724956512451172,
+      "speaker" : 0,
+      "start" : 19.49066162109375
+    }
+  ],
+  "clips" : [
+    {
+      "audioSeconds" : 9.4719999999999995,
+      "clippedFraction" : 0,
+      "embeddingDimensions" : 256,
+      "fixture" : "tingting-a",
+      "processingSeconds" : 0.19071710109710693,
+      "rms" : 0.12420990318059921,
+      "speechSeconds" : 9.4719999999999995
+    },
+    {
+      "audioSeconds" : 8,
+      "clippedFraction" : 0,
+      "embeddingDimensions" : 256,
+      "fixture" : "tingting-b",
+      "processingSeconds" : 0.16641700267791748,
+      "rms" : 0.1198909655213356,
+      "speechSeconds" : 8
+    },
+    {
+      "audioSeconds" : 9.0879999999999992,
+      "clippedFraction" : 0,
+      "embeddingDimensions" : 256,
+      "fixture" : "meijia-a",
+      "processingSeconds" : 0.16664397716522217,
+      "rms" : 0.17301277816295624,
+      "speechSeconds" : 9.0879999999999992
+    }
+  ],
+  "differentVoiceCandidate" : true,
+  "differentVoiceCosine" : 0.96688061308161166,
+  "dominantSpeakerIDs" : [
+    0,
+    0,
+    0
+  ],
+  "failures" : [
+    "不同声线被错误推荐为同一联系人",
+    "合成轮流发言的两名说话人未稳定区分"
+  ],
+  "mixedAudioSeconds" : 27.559999999999999,
+  "mixedProcessingSeconds" : 0.16804003715515137,
+  "modelID" : "argmaxinc\/speakerkit-coreml@556fc52a13327837688f02289457cded017802e9\/pyannote-v3\/W16A16",
+  "modelPreparationSeconds" : 215.9254469871521,
+  "sameVoiceCandidate" : true,
+  "sameVoiceCosine" : 0.95056919979663379,
+  "source" : "macOS synthetic speech only; no microphone"
+}

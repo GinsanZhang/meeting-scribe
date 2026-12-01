@@ -1,0 +1,23 @@
+[
+  {
+    "name": "tingting-a",
+    "voice": "Tingting",
+    "text": "我们计划先完成验收，再确认上线时间。测试报告会在周三上午交付，需要客户明确确认。",
+    "audioSeconds": 9.477625,
+    "sha256": "1f8656cb08718977733e728ad3d0216ca9ec49e619594f335e038533c7607f4e"
+  },
+  {
+    "name": "tingting-b",
+    "voice": "Tingting",
+    "text": "这次会议主要核对交付安排。负责人会补充测试结果，也会整理还没有解决的问题。",
+    "audioSeconds": 8.044375,
+    "sha256": "f470cbd0a2191e04c04f508f45d86e1e8cc0290148257989a87ca293acafd797"
+  },
+  {
+    "name": "meijia-a",
+    "voice": "Meijia",
+    "text": "我们计划先完成验收，再确认上线时间。测试报告会在周三上午交付，需要客户明确确认。",
+    "audioSeconds": 9.098187,
+    "sha256": "cd735736d735b36c586ba6a9a081b235cdff20b0e976fb84d7736a7ff3864be6"
+  }
+]

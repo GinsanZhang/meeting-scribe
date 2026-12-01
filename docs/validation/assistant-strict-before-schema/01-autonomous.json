@@ -1,0 +1,28 @@
+{
+  "assistance" : [
+
+  ],
+  "conversation" : [
+
+  ],
+  "issue" : "辅助服务返回的内容无法解析，已保留原有记录，请重试。",
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "01DCC437-8A9B-42FB-85ED-435865C77B57"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 3,
+  "suggestionsPaused" : false
+}

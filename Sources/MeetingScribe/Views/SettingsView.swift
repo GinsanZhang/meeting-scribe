@@ -1,8 +1,11 @@
 import SwiftUI
+import MeetingScribeCore
 
 /// Summarizer provider, Whisper model, API keys (Keychain).
 /// Keys are never shown back and never leave the Keychain.
 struct SettingsView: View {
+    @ObservedObject var session: MeetingSession
+    @Environment(\.dismiss) private var dismiss
     @AppStorage(SettingsKey.summaryProvider) private var providerRaw = SummaryProvider.ollama.rawValue
     @AppStorage(SettingsKey.ollamaModel) private var ollamaModel = SummaryProvider.ollama.defaultModel
     @AppStorage(SettingsKey.openRouterModel) private var openRouterModel = SummaryProvider.openRouter.defaultModel
@@ -15,10 +18,14 @@ struct SettingsView: View {
     @State private var openRouterKeySaved = false
     @State private var siliconFlowKeySaved = false
     @State private var notice = ""
+    @State private var checkingKeys = true
+    @State private var busyAccounts: Set<String> = []
+    @State private var deletingAccount: String?
 
     var body: some View {
+        VStack(spacing: 0) {
         Form {
-            Section("总结服务") {
+            Section("辅助模型") {
                 Picker("服务商", selection: $providerRaw) {
                     ForEach(SummaryProvider.allCases) { provider in
                         Text(provider.displayName).tag(provider.rawValue)
@@ -47,17 +54,48 @@ struct SettingsView: View {
                     )
                 }
             }
+            Section("设置生效范围") {
+                Text("辅助模型用于后续新请求；转录模型和音源在下场会议生效。录音与转录始终在本机处理。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if providerRaw != SummaryProvider.ollama.rawValue {
+                    Text("云端辅助会发送相关会议文字、已有纪要与已选资料片段给所选服务商，不发送原始录音。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
 
             Section("转录") {
                 Picker("Whisper 模型", selection: $whisperModel) {
                     Text("base（多语言，约 145 MB，默认）").tag("openai_whisper-base")
                     Text("small（多语言，约 466 MB）").tag("openai_whisper-small")
-                    Text("large-v3-turbo（最准，约 626 MB）").tag("large-v3-v20240930_626MB")
+                    Text("large-v3-turbo").tag("large-v3-v20240930_626MB")
                     Text("tiny（最快调试用）").tag("openai_whisper-tiny")
                 }
                 Text("首次运行会从 Hugging Face 下载所选模型，之后离线可用。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            Section("本地录音保留") {
+                Picker("自动清理", selection: Binding(get: { retentionDays }, set: { value in
+                    Task { await session.setRetention(value == 0 ? .keepForever : .days(value)) }
+                })) {
+                    Text("关闭 · 始终保留（默认）").tag(0)
+                    Text("归档后保留 7 天").tag(7)
+                    Text("归档后保留 30 天").tag(30)
+                    Text("归档后保留 90 天").tag(90)
+                }
+                Text("打开应用或修改规则时检查，仅清理已到期的已归档录音及回听缓存；不会清理进行中的会议、纪要或知识资料。开启后，到期录音将不可恢复。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("记住的声纹") {
+                if session.rememberedVoices.isEmpty { Text("尚未记住声纹。可从发言的说话人标签中选择记住。").font(.caption).foregroundStyle(.secondary) }
+                ForEach(session.rememberedVoices) { voice in
+                    HStack {
+                        Text(session.speakerContacts.first(where: { $0.id == voice.contactID })?.name ?? "联系人")
+                        Spacer()
+                        Button("删除参考") { Task { await session.forgetVoice(voice.id) } }
+                    }
+                }
+                Text("删除后不再使用该参考推荐身份，历史会议中确认过的身份保持原样。").font(.caption).foregroundStyle(.secondary)
             }
 
             Section("线下会议") {
@@ -77,12 +115,38 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 420)
-        .onAppear {
-            openRouterKeySaved = KeychainStore.read(account: SummaryProvider.openRouter.rawValue) != nil
-            siliconFlowKeySaved = KeychainStore.read(account: SummaryProvider.siliconFlow.rawValue) != nil
+        HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.defaultAction) }.padding(16)
+        }
+        .frame(width: 560, height: 640)
+        .task { await session.loadDataManagement(); await session.refreshContacts() }
+        .task {
+            let statuses = await Task.detached {
+                (KeychainStore.contains(account: SummaryProvider.openRouter.rawValue), KeychainStore.contains(account: SummaryProvider.siliconFlow.rawValue))
+            }.value
+            guard !Task.isCancelled else { return }
+            openRouterKeySaved = statuses.0
+            siliconFlowKeySaved = statuses.1
+            checkingKeys = false
+        }
+        .confirmationDialog("删除本机保存的这个服务密钥？之后需要重新输入才能使用云端辅助。", isPresented: Binding(get: { deletingAccount != nil }, set: { if !$0 { deletingAccount = nil } })) {
+            Button("删除密钥", role: .destructive) {
+                guard let account = deletingAccount else { return }
+                deletingAccount = nil
+                busyAccounts.insert(account)
+                Task {
+                    let deleted = await Task.detached { KeychainStore.delete(account: account) }.value
+                    busyAccounts.remove(account)
+                    if deleted {
+                        if account == SummaryProvider.openRouter.rawValue { openRouterKeySaved = false } else { siliconFlowKeySaved = false }
+                        notice = "已删除本机保存的服务密钥。"
+                    } else { notice = "删除失败，请解锁系统钥匙串后重试。" }
+                }
+            }
+            Button("取消", role: .cancel) { deletingAccount = nil }
         }
     }
+
+    private var retentionDays: Int { if case .days(let value) = session.retention { value } else { 0 } }
 
     private func apiKeyRow(
         label: String,
@@ -92,28 +156,29 @@ struct SettingsView: View {
     ) -> some View {
         HStack {
             SecureField(label, text: input)
+            if checkingKeys || busyAccounts.contains(account) { ProgressView().controlSize(.small) }
             if saved.wrappedValue {
                 Text("已保存")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button("删除") {
-                    KeychainStore.delete(account: account)
-                    saved.wrappedValue = false
-                    notice = "已删除 \(label)"
-                }
-            } else {
-                Button("保存") {
-                    guard !input.wrappedValue.isEmpty else { return }
-                    if KeychainStore.save(input.wrappedValue, account: account) {
+                    deletingAccount = account
+                }.disabled(busyAccounts.contains(account) || checkingKeys)
+            }
+            Button(saved.wrappedValue ? "更新" : "保存") {
+                let secret = input.wrappedValue
+                guard !secret.isEmpty else { return }
+                busyAccounts.insert(account)
+                Task {
+                    let success = await Task.detached { KeychainStore.save(secret, account: account) }.value
+                    busyAccounts.remove(account)
+                    if success {
                         input.wrappedValue = ""
                         saved.wrappedValue = true
-                        notice = "\(label) 已存入本机 Keychain，不会进入仓库"
-                    } else {
-                        notice = "保存失败，请重试"
-                    }
+                        notice = "\(label) 已存入本机钥匙串。"
+                    } else { notice = "保存失败，原有密钥保持不变。请解锁系统钥匙串后重试。" }
                 }
-                .disabled(input.wrappedValue.isEmpty)
-            }
+            }.disabled(input.wrappedValue.isEmpty || busyAccounts.contains(account) || checkingKeys)
         }
     }
 }

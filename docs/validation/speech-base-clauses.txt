@@ -1,0 +1,13 @@
+Model: openai_whisper-base
+Physical memory bytes: 25769803776
+Fixture: fixture-v2.caf (synthetic speech; no microphone)
+Audio seconds: 11.2813125
+Model preparation seconds: 9.957417964935303
+Pipeline processing seconds: 1.1444450616836548
+Error: none
+Quality check: passed (limited fixture checks; not full accuracy acceptance)
+Transcript:
+[0.0-2.180000066757202] 安排是12月4日宴收,
+[2.5799999237060547-4.179999828338623] 12月7日上限,
+[4.480000019073486-7.159999847412109] 测试接果在12月3日提供,
+[7.480000019073486-11.180000305175781] 是否提前发布,需要在与客户确认。

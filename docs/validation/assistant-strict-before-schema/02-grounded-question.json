@@ -1,0 +1,50 @@
+{
+  "assistance" : [
+
+  ],
+  "conversation" : [
+    {
+      "id" : "5486D791-22F0-4681-A038-1D4939019DBD",
+      "knowledge" : [
+        {
+          "documentID" : "01DCC437-8A9B-42FB-85ED-435865C77B57",
+          "id" : "7640DAE7-23E4-4967-9866-4119ED1370C3",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？请说明前提。",
+      "sourceTexts" : [
+        "69F1D8BF-EF7D-434C-B053-EC3BC1248E32",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "根据验收条款，十二月四日能否验收取决于测试结果是否通过并取得客户的书面确认。目前没有明确提到十二月四日的具体情况，因此无法确定这一天是否适合验收。",
+      "utteranceIDs" : [
+        "69F1D8BF-EF7D-434C-B053-EC3BC1248E32"
+      ]
+    }
+  ],
+  "issue" : "辅助服务返回的内容无法解析，已保留原有记录，请重试。",
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "01DCC437-8A9B-42FB-85ED-435865C77B57"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 6,
+  "suggestionsPaused" : false
+}

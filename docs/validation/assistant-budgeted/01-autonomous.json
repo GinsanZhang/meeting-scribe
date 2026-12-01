@@ -1,0 +1,139 @@
+{
+  "assistance" : [
+    {
+      "id" : "44B81163-FF38-4BCB-AE4E-422E4FA52B71",
+      "isAsked" : false,
+      "isDismissed" : false,
+      "kind" : "question",
+      "knowledge" : [
+
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？",
+      "sourceTexts" : [
+        "4F99EA33-57A3-43AD-AC1E-C7F24DADD345",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "根据验收条款，测试通过并取得客户书面确认后才可验收。但当前没有明确的测试结果和客户确认信息，因此无法确定十二月四日能否完成验收。需要等待测试结果和客户确认。另外，十二月七日上线前需获得客户确认，但具体上线日期尚未确定。建议关注测试进度和客户确认情况。",
+      "utteranceIDs" : [
+        "4F99EA33-57A3-43AD-AC1E-C7F24DADD345"
+      ]
+    }
+  ],
+  "conversation" : [
+
+  ],
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "156E406D-F00B-4E25-AAFF-51844534FC3F"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+    {
+      "due" : "十二月三日",
+      "id" : "36CF18BC-AD25-42EA-927D-B5A4F4BDBDFF",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "action",
+      "needsReview" : false,
+      "ownerUtteranceID" : "8A7BD614-3E78-4190-B74E-7E1EA299B18A",
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "8A7BD614-3E78-4190-B74E-7E1EA299B18A",
+        "我负责测试，十二月三日提交测试结果。"
+      ],
+      "text" : "测试负责人承诺十二月三日提交测试结果。",
+      "utteranceIDs" : [
+        "8A7BD614-3E78-4190-B74E-7E1EA299B18A"
+      ]
+    },
+    {
+      "id" : "212B86FF-8079-4A6C-A5EF-2EC17C3C2CEA",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "openQuestion",
+      "needsReview" : false,
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "B1358A23-1544-4787-A37C-C83807148E41",
+        "目前提议十二月七日上线，但要先得到客户确认，今天还不能定。"
+      ],
+      "text" : "十二月七日上线前需获得客户确认。",
+      "utteranceIDs" : [
+        "B1358A23-1544-4787-A37C-C83807148E41"
+      ]
+    },
+    {
+      "due" : "十二月七日",
+      "id" : "749CDB4A-9B16-4B78-A6D0-E2C258FE4FDD",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "action",
+      "needsReview" : false,
+      "ownerUtteranceID" : "B1358A23-1544-4787-A37C-C83807148E41",
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "B1358A23-1544-4787-A37C-C83807148E41",
+        "目前提议十二月七日上线，但要先得到客户确认，今天还不能定。"
+      ],
+      "text" : "提议十二月七日上线，但需客户确认。",
+      "utteranceIDs" : [
+        "B1358A23-1544-4787-A37C-C83807148E41"
+      ]
+    },
+    {
+      "due" : "十二月四日",
+      "id" : "7200851C-C195-4471-84FF-F366D149A5B8",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "openQuestion",
+      "needsReview" : false,
+      "ownerUtteranceID" : "4F99EA33-57A3-43AD-AC1E-C7F24DADD345",
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "4F99EA33-57A3-43AD-AC1E-C7F24DADD345",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "text" : "根据验收条款，十二月四日能否完成验收？",
+      "utteranceIDs" : [
+        "4F99EA33-57A3-43AD-AC1E-C7F24DADD345"
+      ]
+    }
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 5,
+  "suggestionsPaused" : false,
+  "updatedAt" : 817795276.965599
+}

@@ -1,131 +1,500 @@
 import SwiftUI
+import MeetingScribeCore
+
+private enum WorkspaceSection: String, CaseIterable {
+    case current = "当前会议", history = "会议记录", knowledge = "知识库"
+    var icon: String {
+        switch self {
+        case .current: "waveform"
+        case .history: "clock.arrow.circlepath"
+        case .knowledge: "square.stack.3d.up"
+        }
+    }
+}
+
+private enum MeetingTheme {
+    static let graphite = Color(red: 0.13, green: 0.16, blue: 0.17)
+    static let paper = Color(red: 0.975, green: 0.968, blue: 0.953)
+    static let teal = Color(red: 0.04, green: 0.43, blue: 0.38)
+}
 
 struct ContentView: View {
-    @StateObject private var session = MeetingSession()
-    @AppStorage(SettingsKey.meetingMode) private var modeRaw = MeetingMode.online.rawValue
+    @ObservedObject var session: MeetingSession
+    @State private var section: WorkspaceSection = .current
     @State private var showingSettings = false
+    @State private var showingTrash = false
+    @State private var historyPeriod = 0
+    @State private var companionEvent = UUID()
+    @State private var companionActivity: SecretaryActivity?
+    @AppStorage(SettingsKey.meetingMode) private var modeRaw = MeetingMode.online.rawValue
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            transcriptList
-            Divider()
-            summarySection
+            topBar
+            if session.isPreparingToQuit {
+                HStack(spacing: 9) { ProgressView().controlSize(.small); Text("正在停止采集并保存，完成后退出…").font(.callout); Spacer() }
+                    .padding(12).background(.teal.opacity(0.07))
+            }
+            if session.lastSpeakerUndo != nil {
+                HStack { Text("说话人身份已更新").font(.caption); Spacer(); Button("撤销关联") { Task { await session.undoSpeakerAssociation() } }.font(.caption).buttonStyle(.link) }.padding(10).background(.teal.opacity(0.07))
+            }
+            if let issue = session.issue {
+                HStack(spacing: 9) {
+                    Image(systemName: "exclamationmark.circle")
+                    Text(issue).textSelection(.enabled)
+                    Spacer()
+                    Button("关闭提示") { session.dismissIssue() }.buttonStyle(.plain)
+                }
+                .font(.callout).padding(12)
+                .background(Color.orange.opacity(0.12))
+            }
+            if session.hasSaveFailure {
+                HStack(spacing: 12) {
+                    Label("有内容尚未保存", systemImage: "externaldrive.badge.exclamationmark")
+                    Text("内容仍保留在当前应用中，请检查存储后重试。").foregroundStyle(.secondary)
+                    Spacer()
+                    if session.isRetryingSave { ProgressView().controlSize(.small) }
+                    Button("重试保存") { Task { await session.retrySaving() } }.disabled(session.isRetryingSave)
+                }.font(.callout).padding(12).background(.orange.opacity(0.1))
+            }
+            if session.playingClip != nil {
+                TimelineView(.animation(minimumInterval: 0.2)) { _ in
+                    HStack(spacing: 12) {
+                        Label(session.currentPlaybackCaption, systemImage: "waveform")
+                        Text("\(formatTime(session.playbackTime)) / \(formatTime(session.playbackDuration))").monospacedDigit().foregroundStyle(.secondary)
+                        Spacer()
+                        Button(session.isPlaying ? "暂停回听" : "继续回听", systemImage: session.isPlaying ? "pause.fill" : "play.fill") { session.toggleCurrentPlayback() }
+                        Button("停止回听", systemImage: "stop.fill") { session.stopPlayback() }
+                    }.font(.caption).buttonStyle(.borderless).padding(.horizontal, 20).padding(.vertical, 9)
+                }.background(MeetingTheme.teal.opacity(0.06))
+            }
+            HStack(spacing: 0) {
+                sidebar
+                switch section {
+                case .current:
+                    HStack(spacing: 0) {
+                        currentWorkspace.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Divider()
+                        assistantPane.frame(width: 350)
+                    }
+                case .history: historyWorkspace
+                case .knowledge: KnowledgeWorkspace(session: session)
+                }
+            }
         }
-        .frame(minWidth: 640, minHeight: 480)
-        .sheet(isPresented: $showingSettings) { SettingsView() }
-        .onAppear {
+        .frame(minWidth: 1160, minHeight: 760)
+        .background(MeetingTheme.paper)
+        .foregroundStyle(Color.primary)
+        .tint(MeetingTheme.teal)
+        .preferredColorScheme(.light)
+        .sheet(isPresented: $showingSettings) { SettingsView(session: session) }
+        .sheet(isPresented: $showingTrash) { MeetingTrashSheet(session: session) }
+        .task {
             session.mode = MeetingMode(rawValue: modeRaw) ?? .online
+            await session.refreshHistory()
+            await session.refreshKnowledge()
+            await session.loadDataManagement()
+            await session.refreshContacts()
+            session.refreshAudioInputs()
         }
-        .onChange(of: modeRaw) { _, newValue in
-            session.mode = MeetingMode(rawValue: newValue) ?? .online
+        .onChange(of: session.mode) { _, mode in modeRaw = mode.rawValue }
+        .onChange(of: session.systemAudioEnabled) { _, enabled in
+            UserDefaults.standard.set(enabled, forKey: SettingsKey.captureSystemAudio)
+        }
+        .onChange(of: session.selectedDocumentIDs) { _, _ in Task { await session.knowledgeScopeChanged() } }
+        .onChange(of: session.selectedKnowledgeProjectIDs) { _, _ in Task { await session.knowledgeScopeChanged() } }
+        .onChange(of: session.currentAssistantPreferences) { _, _ in Task { await session.assistantPreferencesChanged() } }
+        .onChange(of: session.microphoneUID) { _, value in UserDefaults.standard.set(value, forKey: SettingsKey.microphoneUID) }
+        .task(id: session.assistantState.assistance.last.map { "\($0.id.uuidString):\($0.status.rawValue)" }) {
+            guard session.isRecording, let card = session.assistantState.assistance.last,
+                  !card.isDismissed, card.status == .ready || card.status == .insufficientEvidence else { return }
+            await signalCompanion(noticed: true, ready: card.status == .ready)
+        }
+        .task(id: session.assistantState.conversation.last?.status) {
+            guard session.assistantState.conversation.last?.status == .ready else { return }
+            await signalCompanion(noticed: false, ready: true)
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Picker("模式", selection: $modeRaw) {
-                ForEach(MeetingMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode.rawValue)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 200)
-            .disabled(session.isRecording)
-
-            Button(session.isRecording ? "停止" : "开始录音") {
-                if session.isRecording {
-                    session.stop()
-                } else {
-                    session.start()
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut("r", modifiers: [.command])
-
-            Text(session.status)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Color.clear.frame(width: 58, height: 1)
+            SecretaryImage().frame(width: 42, height: 34).scaleEffect(1.4)
+            Text("Meeting Scribe").font(.system(size: 18, weight: .semibold))
+            Text("/ ").foregroundStyle(.white.opacity(0.3)).padding(.leading, 8)
+            Text(section.rawValue).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
             Spacer()
-
-            Button("设置") { showingSettings = true }
+            if session.isRecording {
+                Label(session.isFinishing ? "正在收尾" : "正在记录", systemImage: "record.circle")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(red: 0.62, green: 0.88, blue: 0.81))
+            }
+            Button { showingSettings = true } label: { Image(systemName: "slider.horizontal.3").padding(8) }
+                .buttonStyle(.plain).accessibilityLabel("打开设置")
         }
-        .padding()
+        .padding(.horizontal, 18)
+        .frame(height: 54)
+        .foregroundStyle(.white)
+        .background(MeetingTheme.graphite)
     }
 
-    private var transcriptList: some View {
-        Group {
-            if session.segments.isEmpty {
-                ContentUnavailableView(
-                    "还没有转录内容",
-                    systemImage: "waveform",
-                    description: Text(session.isRecording ? "正在聆听…" : "点「开始录音」，转录会实时出现在这里")
-                )
-            } else {
-                ScrollViewReader { proxy in
-                    List(session.segments) { segment in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(formatTime(segment.start))
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 40, alignment: .leading)
-                            Text(segment.speaker.displayName)
-                                .font(.caption.bold())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(speakerColor(segment.speaker).opacity(0.15))
-                                .foregroundStyle(speakerColor(segment.speaker))
-                                .clipShape(.capsule)
-                            Text(segment.text)
-                        }
-                        .id(segment.id)
-                    }
-                    .onChange(of: session.segments.count) { _, _ in
-                        if let last = session.segments.last {
-                            proxy.scrollTo(last.id, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var summarySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("总结")
-                    .font(.headline)
-                Spacer()
-                if session.isSummarizing {
-                    ProgressView().controlSize(.small)
-                }
-                Button("生成总结") { session.generateSummary() }
-                    .disabled(session.segments.isEmpty || session.isSummarizing)
-            }
-            if !session.summary.isEmpty {
-                ScrollView {
-                    Text(session.summary)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(WorkspaceSection.allCases, id: \.self) { item in
+                Button { section = item } label: {
+                    Label(item.rawValue, systemImage: item.icon)
+                        .font(.system(size: 14, weight: section == item ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                        .padding(.horizontal, 13).padding(.vertical, 12)
+                        .background(section == item ? Color.teal.opacity(0.32) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                 }
-                .frame(maxHeight: 220)
+                .buttonStyle(.plain).accessibilityValue(section == item ? "已选中" : "")
             }
+            Divider().overlay(.white.opacity(0.12)).padding(.vertical, 15)
+            Text("最近的会议").font(.caption).foregroundStyle(.white.opacity(0.45)).padding(.horizontal, 12)
+            ForEach(Array(session.history.prefix(3))) { record in
+                Button {
+                    section = .history
+                    Task { await session.openMeeting(record.id) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(record.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        Text(record.startedAt?.formatted(date: .abbreviated, time: .shortened) ?? "准备未完成")
+                            .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
+                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain)
+            }
+            Spacer()
+            Button {
+                session.newMeeting()
+                section = .current
+            } label: {
+                Label("新建会议", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered).disabled(session.isRecording || session.isPreparing)
+            .keyboardShortcut("n", modifiers: .command)
+            Divider().overlay(.white.opacity(0.12)).padding(.vertical, 10)
+            Button { showingSettings = true } label: { Label("设置", systemImage: "gearshape").padding(10) }
+                .buttonStyle(.plain)
         }
-        .padding()
+        .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 16)
+        .frame(width: 180)
+        .foregroundStyle(.white.opacity(0.9))
+        .background(MeetingTheme.graphite)
     }
 
-    private func speakerColor(_ speaker: SpeakerLabel) -> Color {
-        switch speaker.id {
-        case "you": return .blue
-        case "other": return .green
-        case "unknown": return .gray
-        default:
-            // speaker-0, speaker-1, ... cycle through a small palette.
-            let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal]
-            let index = Int(speaker.id.dropFirst("speaker-".count)) ?? 0
-            return palette[index % palette.count]
+    @ViewBuilder private var currentWorkspace: some View {
+        if let record = session.record, [.recording, .finishing, .review, .archived].contains(record.phase) {
+            VStack(alignment: .leading, spacing: 0) {
+                meetingHeader(record)
+                if let warning = record.failureMessage { Text(warning).font(.caption).foregroundStyle(.orange).padding(.horizontal, 24).padding(.bottom, 10) }
+                AudioLevelStrip(session: session, showSystem: record.mode == .online && session.systemAudioEnabled).padding(.horizontal, 24).padding(.bottom, 12)
+                SourceIssuesView(session: session, record: record).padding(.horizontal, 24)
+                Divider().padding(.horizontal, 24)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("实时纪要").font(.system(size: 20, weight: .semibold))
+                        if session.isSummarizing {
+                            ProgressView().controlSize(.small)
+                            Text("正在整理").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("重新整理") { session.generateSummary() }
+                            .disabled(session.segments.isEmpty || session.isSummarizing)
+                    }
+                    if session.assistantState.notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 9) {
+                            Label("讨论重点会在这里持续整理", systemImage: "text.alignleft")
+                                .font(.system(size: 14, weight: .medium))
+                            Text(session.isRecording ? "保留共识、待办和未决问题，随时回到原话核对。" : "会议文字与逐段原音已保存，可继续审阅。")
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        MinutesPane(session: session, record: record, state: session.assistantState).frame(maxHeight: 230)
+                    }
+                }.padding(24)
+                Divider().padding(.horizontal, 24)
+                HStack(spacing: 10) {
+                    Text("实时转录").font(.system(size: 19, weight: .semibold))
+                    Label("逐段回听", systemImage: "headphones").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(record.utterances.count) 段").font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 10)
+                if record.utterances.isEmpty {
+                    ContentUnavailableView("正在聆听", systemImage: "waveform", description: Text("发言会带着时间和原声，逐段出现在这里。"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    TranscriptPane(session: session, record: record).padding(.horizontal, 14)
+                }
+            }
+        } else {
+            preparation
         }
+    }
+
+    private var preparation: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("准备好，我来帮你记。").font(.system(size: 27, weight: .semibold))
+                    Text("你专注讨论，我帮你留下记录与需要跟进的事。")
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                }.padding(.bottom, 10)
+                VStack(alignment: .leading, spacing: 11) {
+                    sectionLabel("会议名称", icon: "calendar")
+                    TextField("给会议起个名字", text: $session.title).textFieldStyle(.roundedBorder).controlSize(.large).disabled(session.isPreparing)
+                }
+                VStack(alignment: .leading, spacing: 11) {
+                    sectionLabel("会议类型", icon: "person.2")
+                    Picker("会议类型", selection: $session.mode) {
+                        ForEach(MeetingMode.allCases) { mode in Text(mode.displayName).tag(mode) }
+                    }.pickerStyle(.segmented).labelsHidden().disabled(session.isPreparing)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    sectionLabel("录制音源", icon: "mic")
+                    AudioInputPicker(session: session)
+                    HStack {
+                        AudioLevelStrip(session: session, showSystem: false)
+                        Spacer()
+                        Button(session.isTestingAudio ? "停止检查" : "检查麦克风") {
+                            if session.isTestingAudio { session.stopAudioTest() } else { session.checkMicrophone() }
+                        }.font(.caption).disabled(session.isPreparing)
+                    }
+                    if session.isTestingAudio { Text("只检查输入电平，10 秒后自动停止；不保存音频。") .font(.caption).foregroundStyle(.secondary) }
+                    if session.mode == .online {
+                        Toggle("同时记录系统声音", isOn: $session.systemAudioEnabled).toggleStyle(.switch).disabled(session.isPreparing)
+                        Text(session.systemAudioEnabled ? "记录你的发言和线上会议声音。" : "本次仅记录麦克风，你可以随时在下次会议前调整。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("开始时会由 macOS 请求所需的录音权限。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        sectionLabel("辅助服务", icon: "sparkle")
+                        Spacer()
+                        Button("调整") { showingSettings = true }.buttonStyle(.link).disabled(session.isPreparing)
+                    }
+                    Text("本地转录 · \(summaryProvider.displayName)").font(.system(size: 14))
+                    if summaryProvider.needsAPIKey {
+                        Text("使用云端辅助时，会向所选服务发送相关会议文字和已选资料片段。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Toggle("自主整理实时纪要", isOn: $session.autonomousMinutesEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
+                    Toggle("识别会议问题并准备回答", isOn: $session.automaticQuestionsEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
+                    Toggle("提醒与建议追问", isOn: $session.remindersEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
+                    Button("参考资料 · 已选 \(session.selectedKnowledgeDocumentCount) 份") { section = .knowledge }.buttonStyle(.link).disabled(session.isPreparing)
+                    Picker("归档项目", selection: $session.selectedProjectID) {
+                        Text("不关联项目").tag(nil as UUID?)
+                        ForEach(session.knowledgeProjects) { project in Text(project.name).tag(Optional(project.id)) }
+                    }.disabled(session.isPreparing)
+                }
+                HStack {
+                    if session.isPreparing {
+                        ProgressView().controlSize(.small)
+                        Text(session.status).font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("取消准备") { session.cancelPreparation() }.buttonStyle(.bordered)
+                    } else {
+                        Text("音频与记录保存在本机").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("开始会议", systemImage: "record.circle") { session.start() }
+                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(!session.canStart)
+                            .keyboardShortcut("r", modifiers: .command)
+                    }
+                }.padding(.top, 10)
+            }
+            .padding(32)
+        }
+    }
+
+    private func meetingHeader(_ record: MeetingRecord) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(record.title).font(.system(size: 23, weight: .semibold))
+                Text(record.startedAt?.formatted(date: .abbreviated, time: .shortened) ?? "")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let settings = record.recordingSettings {
+                    Text(settingsSummary(settings, mode: record.mode))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .accessibilityLabel("本次会议所用设置：\(settingsSummary(settings, mode: record.mode))")
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 8) {
+                Text(session.status).font(.caption).foregroundStyle(.secondary)
+                if session.isRecording {
+                    Button(session.isFinishing ? "正在收尾…" : "停止录制", systemImage: "stop.fill") { session.stop() }
+                        .buttonStyle(.bordered).disabled(session.isFinishing)
+                } else if record.phase == .review {
+                    Picker("归档项目", selection: $session.selectedProjectID) {
+                        Text("不关联项目").tag(nil as UUID?)
+                        ForEach(session.knowledgeProjects) { project in Text(project.name).tag(Optional(project.id)) }
+                    }.frame(maxWidth: 200)
+                    Button("保存归档", systemImage: "checkmark") { Task { await session.archiveMeeting(record.id) } }
+                        .buttonStyle(.borderedProminent)
+                }
+                if [.review, .archived].contains(record.phase) { ArchiveActions(session: session, record: record) }
+            }
+        }.padding(24)
+    }
+
+    private var assistantPane: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("我的秘书").font(.system(size: 21, weight: .semibold))
+            HStack(spacing: 0) {
+                SecretaryCompanion(activity: secretaryActivity, eventID: companionEvent)
+                Text(secretaryCaption)
+                    .font(.system(size: 13, weight: .medium)).lineSpacing(5)
+            }.padding(.horizontal, -12)
+            Divider()
+            AssistantFeed(session: session).frame(maxHeight: .infinity)
+            Button { section = .knowledge } label: {
+                HStack {
+                    Label("知识库", systemImage: "square.stack.3d.up")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption)
+                }.padding(13)
+            }
+            .buttonStyle(.plain)
+            .background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+            Text("由你决定如何表达。").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(24).frame(maxHeight: .infinity)
+        .background(Color.white.opacity(0.28))
+    }
+
+    private var historyWorkspace: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("会议记录").font(.system(size: 23, weight: .semibold))
+                TextField("搜索名称、转录或纪要", text: $session.historyQuery).textFieldStyle(.roundedBorder)
+                Picker("时间", selection: $historyPeriod) {
+                    Text("全部时间").tag(0); Text("最近 7 天").tag(7); Text("最近 30 天").tag(30)
+                }.onChange(of: historyPeriod) { _, days in
+                    session.historySince = days == 0 ? nil : Calendar.current.date(byAdding: .day, value: -days, to: Date())
+                    Task { await session.refreshHistory() }
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 7) {
+                        ForEach(session.history) { record in
+                            Button { Task { await session.openMeeting(record.id) } } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text(record.title).font(.system(size: 14, weight: .medium))
+                                    Text(record.startedAt?.formatted(date: .abbreviated, time: .shortened) ?? "准备未完成").font(.caption).foregroundStyle(.secondary)
+                                    if [.recording, .finishing, .loading].contains(record.phase) { Text("录制中或尚未收尾").font(.caption).foregroundStyle(.orange) }
+                                }
+                                .padding(13).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(session.openedRecord?.id == record.id ? Color.teal.opacity(0.08) : Color.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 11))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("会议回收站", systemImage: "trash") { showingTrash = true }.buttonStyle(.link)
+            }
+            .padding(24).frame(width: 285)
+            Divider()
+            if let record = session.openedRecord {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(record.title).font(.system(size: 25, weight: .semibold))
+                            Text(record.startedAt?.formatted(date: .complete, time: .shortened) ?? "准备未完成").font(.caption).foregroundStyle(.secondary)
+                            if let settings = record.recordingSettings {
+                                Text(settingsSummary(settings, mode: record.mode))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .accessibilityLabel("本次会议所用设置：\(settingsSummary(settings, mode: record.mode))")
+                            }
+                        }
+                        Spacer()
+                        if [.review, .archived].contains(record.phase) {
+                            Button("在工作区审阅") { Task { if await session.reviewMeeting(record.id) { section = .current } } }.disabled(session.isRecording || session.isPreparing)
+                        }
+                        if [.review, .archived].contains(record.phase) { ArchiveActions(session: session, record: record) }
+                        if record.phase == .review {
+                            Button("保存归档") { Task { await session.archiveMeeting(record.id) } }.buttonStyle(.borderedProminent)
+                        } else if record.phase == .archived {
+                            Label("已归档", systemImage: "checkmark.circle").foregroundStyle(MeetingTheme.teal)
+                        }
+                    }
+                    if [.recording, .loading, .finishing].contains(record.phase), record.id != session.record?.id || !session.isRecording {
+                        HStack {
+                            Text("这场会议尚未正常结束，可恢复已保存的内容。").font(.callout)
+                            Spacer()
+                            Button("恢复记录") { Task { await session.recoverOpenedMeeting() } }
+                        }.padding(14).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    if let warning = record.failureMessage { Text(warning).font(.caption).foregroundStyle(.orange) }
+                    SourceIssuesView(session: session, record: record)
+                    if record.audioRemovedAt != nil { Label("录音已清理，文字和纪要仍保留。", systemImage: "waveform.slash").font(.caption).foregroundStyle(.secondary) }
+                    if !session.openedAssistantState.notes.isEmpty {
+                        Text("会议纪要").font(.system(size: 18, weight: .semibold))
+                        MinutesPane(session: session, record: record, state: session.openedAssistantState).frame(maxHeight: 240)
+                    }
+                    HStack {
+                        Text("逐字稿与录音").font(.system(size: 18, weight: .semibold))
+                        Spacer()
+                        Text("\(record.utterances.count) 段发言").font(.caption).foregroundStyle(.secondary)
+                    }
+                    TranscriptPane(session: session, record: record, autoFollow: false)
+                }.padding(26)
+            } else {
+                ContentUnavailableView("选择一场会议", systemImage: "clock", description: Text("记录、身份和逐段原音都留在这里。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: session.historyQuery) { await session.refreshHistory() }
+    }
+
+    private var secretaryActivity: SecretaryActivity {
+        if session.isSummarizing || session.isAsking || session.assistantState.assistance.contains(where: { $0.status == .preparing && !$0.isDismissed }) { return .organizing }
+        if let companionActivity { return companionActivity }
+        return session.isRecording ? .listening : .resting
+    }
+
+    private var secretaryCaption: String {
+        if session.isPreparing { return "准备一下，马上开始。" }
+        switch secretaryActivity {
+        case .organizing: return "我在整理，稍等一下。"
+        case .noticing: return "发现一个值得确认的问题。"
+        case .ready: return "依据准备好了，可以先核对。"
+        case .listening: return "我在听，也在帮你记。"
+        case .resting: return "我在这里，随时一起回顾。"
+        }
+    }
+
+    private func signalCompanion(noticed: Bool, ready: Bool) async {
+        let event = UUID()
+        companionEvent = event
+        do {
+            if noticed {
+                companionActivity = .noticing
+                try await Task.sleep(for: .milliseconds(700))
+            }
+            guard companionEvent == event else { return }
+            if ready {
+                companionActivity = .ready
+                try await Task.sleep(for: .milliseconds(1400))
+            }
+        } catch {}
+        if companionEvent == event { companionActivity = nil }
+    }
+
+    private var summaryProvider: SummaryProvider {
+        SummaryProvider(rawValue: UserDefaults.standard.string(forKey: SettingsKey.summaryProvider) ?? "") ?? .ollama
+    }
+
+    private func settingsSummary(_ settings: MeetingRecordingSettings, mode: MeetingScribeCore.MeetingMode) -> String {
+        let modeName = mode == .online ? "线上" : "线下"
+        let audio = settings.systemAudioEnabled ? "麦克风 + 系统音" : "麦克风"
+        let assistant = [settings.assistantProvider, settings.assistantModel].compactMap { $0 }.joined(separator: " / ")
+        let assistantPart = assistant.isEmpty ? "辅助设置未记录" : "辅助 " + assistant
+        return modeName + " · " + audio + " · 转录 " + settings.transcriptionModel + " · " + assistantPart
+    }
+
+    private func sectionLabel(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon).font(.system(size: 14, weight: .semibold))
     }
 }

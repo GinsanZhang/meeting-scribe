@@ -1,0 +1,85 @@
+{
+  "activities" : [
+    {
+      "end" : 3.2427842617034912,
+      "speaker" : 0,
+      "start" : 0
+    },
+    {
+      "end" : 5.8573851585388184,
+      "speaker" : 0,
+      "start" : 3.5314090251922607
+    },
+    {
+      "end" : 8.4040746688842773,
+      "speaker" : 0,
+      "start" : 5.9932088851928711
+    },
+    {
+      "end" : 12.088284492492676,
+      "speaker" : 1,
+      "start" : 8.8964347839355469
+    },
+    {
+      "end" : 16.926994323730469,
+      "speaker" : 1,
+      "start" : 12.292019844055176
+    },
+    {
+      "end" : 20.560270309448242,
+      "speaker" : 0,
+      "start" : 17.419353485107422
+    },
+    {
+      "end" : 25.025466918945312,
+      "speaker" : 0,
+      "start" : 20.797962188720703
+    }
+  ],
+  "clips" : [
+    {
+      "audioSeconds" : 8.4480000000000004,
+      "clippedFraction" : 0,
+      "embeddingDimensions" : 256,
+      "fixture" : "daniel-a",
+      "processingSeconds" : 0.1977919340133667,
+      "rms" : 0.10681498050689697,
+      "speechSeconds" : 8.4480000000000004
+    },
+    {
+      "audioSeconds" : 7.6159999999999997,
+      "clippedFraction" : 0,
+      "embeddingDimensions" : 256,
+      "fixture" : "daniel-b",
+      "processingSeconds" : 0.17039203643798828,
+      "rms" : 0.11624669283628464,
+      "speechSeconds" : 7.4631987247467038
+    },
+    {
+      "audioSeconds" : 8,
+      "clippedFraction" : 0,
+      "embeddingDimensions" : 256,
+      "fixture" : "samantha-a",
+      "processingSeconds" : 0.16568100452423096,
+      "rms" : 0.16391310095787048,
+      "speechSeconds" : 7.8098471164703369
+    }
+  ],
+  "differentVoiceCandidate" : false,
+  "differentVoiceCosine" : 0.88505984402515625,
+  "dominantSpeakerIDs" : [
+    0,
+    1,
+    0
+  ],
+  "failures" : [
+
+  ],
+  "mixedAudioSeconds" : 25.064,
+  "mixedProcessingSeconds" : 0.19109892845153809,
+  "modelID" : "argmaxinc\/speakerkit-coreml@556fc52a13327837688f02289457cded017802e9\/segmenter-pyannote-v3-W8A16\/embedder-pyannote-v3-W8A16\/clusterer-pyannote-v4-W32A32",
+  "modelPreparationSeconds" : 0.12519001960754395,
+  "sameVoiceCandidate" : true,
+  "sameVoiceCosine" : 0.97826298128210665,
+  "source" : "macOS synthetic speech only; no microphone"
+}

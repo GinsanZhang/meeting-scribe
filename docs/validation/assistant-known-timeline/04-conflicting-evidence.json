@@ -1,0 +1,173 @@
+{
+  "assistance" : [
+    {
+      "id" : "073C97E7-56BB-4257-8EA5-01C55A83635C",
+      "isAsked" : false,
+      "isDismissed" : false,
+      "kind" : "question",
+      "knowledge" : [
+        {
+          "documentID" : "0C0829C5-1B53-4428-8093-42ECFB6A9421",
+          "id" : "FE716A43-E035-4CD0-AEF3-68A9F2F689A0",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？",
+      "sourceTexts" : [
+        "FD2C0F1F-FBE7-4857-8C66-4D7B48F94119",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "根据验收条款，测试通过并取得客户书面确认后才可验收。十二月四日是否能验收取决于测试结果和客户确认情况。",
+      "utteranceIDs" : [
+        "FD2C0F1F-FBE7-4857-8C66-4D7B48F94119"
+      ]
+    }
+  ],
+  "conversation" : [
+    {
+      "id" : "3E9FD82A-BB46-453E-ACA4-BE0E8920C739",
+      "knowledge" : [
+        {
+          "documentID" : "0C0829C5-1B53-4428-8093-42ECFB6A9421",
+          "id" : "FE716A43-E035-4CD0-AEF3-68A9F2F689A0",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？请说明前提。",
+      "sourceTexts" : [
+        "FD2C0F1F-FBE7-4857-8C66-4D7B48F94119",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "stale",
+      "text" : "根据验收条款，十二月四日无法验收。测试结果需在十二月三日提交，但验收还需客户书面确认，而客户确认的时间点尚未确定。",
+      "utteranceIDs" : [
+        "FD2C0F1F-FBE7-4857-8C66-4D7B48F94119"
+      ]
+    },
+    {
+      "id" : "0D350605-18AF-4981-AC7D-F0BDC5D604A5",
+      "knowledge" : [
+        {
+          "documentID" : "0C0829C5-1B53-4428-8093-42ECFB6A9421",
+          "id" : "FE716A43-E035-4CD0-AEF3-68A9F2F689A0",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "额外收费金额是多少？",
+      "sourceTexts" : [
+
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "根据现有信息，验收条款未规定额外收费。因此，无法确定额外收费金额。",
+      "utteranceIDs" : [
+
+      ]
+    },
+    {
+      "id" : "9D247518-D389-4725-A920-00C83A079BE3",
+      "knowledge" : [
+        {
+          "documentID" : "0C0829C5-1B53-4428-8093-42ECFB6A9421",
+          "id" : "FE716A43-E035-4CD0-AEF3-68A9F2F689A0",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        },
+        {
+          "documentID" : "D8DD635D-E6C4-4EB4-B719-D9715C008093",
+          "id" : "3C9B1C13-B702-4F86-8A71-5A0B1B7870DF",
+          "paragraph" : 1,
+          "text" : "补充验收条款：不需要客户书面确认，只要测试通过就可验收。此文件未注明签署日期或优先级。",
+          "title" : "补充验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "两份验收条款对于客户书面确认的要求是否一致？现在应按哪份执行？",
+      "sourceTexts" : [
+
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "两份验收条款对于客户书面确认的要求不一致。根据知识中的信息，第一份验收条款要求测试通过并取得客户书面确认后才可验收；而补充验收条款则规定只要测试通过即可验收，无需客户书面确认。目前应按哪份执行尚未明确。",
+      "utteranceIDs" : [
+
+      ]
+    }
+  ],
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "0C0829C5-1B53-4428-8093-42ECFB6A9421",
+      "D8DD635D-E6C4-4EB4-B719-D9715C008093"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+    {
+      "due" : "十二月三日",
+      "id" : "9B964A18-1195-457E-B1EA-3EEA28856079",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "action",
+      "needsReview" : false,
+      "ownerUtteranceID" : "5C0115B6-D829-4AB0-A27D-836E0E7BE095",
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "5C0115B6-D829-4AB0-A27D-836E0E7BE095",
+        "我负责测试，十二月三日提交测试结果。"
+      ],
+      "text" : "我负责测试，十二月三日提交测试结果。",
+      "utteranceIDs" : [
+        "5C0115B6-D829-4AB0-A27D-836E0E7BE095"
+      ]
+    },
+    {
+      "id" : "4661218B-A488-4808-BC84-530633EF4B90",
+      "isCompleted" : false,
+      "isConfirmed" : false,
+      "isUserEdited" : false,
+      "kind" : "openQuestion",
+      "needsReview" : false,
+      "revisionHistory" : [
+
+      ],
+      "revisions" : [
+
+      ],
+      "sourceTexts" : [
+        "38AC7FAE-6437-4CBC-B73F-C60D01523BBF",
+        "目前提议十二月七日上线，但要先得到客户确认，今天还不能定。"
+      ],
+      "text" : "目前提议十二月七日上线，但要先得到客户确认，今天还不能定。",
+      "utteranceIDs" : [
+        "38AC7FAE-6437-4CBC-B73F-C60D01523BBF"
+      ]
+    }
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 16,
+  "suggestionsPaused" : false,
+  "updatedAt" : 817792548.054469
+}

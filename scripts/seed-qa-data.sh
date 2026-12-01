@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+binary_directory=$(sh "$project_root/scripts/swift.sh" build --show-bin-path)
+scratch=/private/tmp/meeting-scribe-qa-seed
+mkdir -p "$scratch"
+CLANG_MODULE_CACHE_PATH="$scratch/clang" swiftc -parse-as-library \
+    -I "$binary_directory/Modules" \
+    "$project_root/scripts/seed-qa-data.swift" \
+    "$binary_directory"/MeetingScribeCore.build/*.swift.o \
+    -o "$scratch/seed"
+"$scratch/seed" "$@"

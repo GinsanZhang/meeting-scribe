@@ -37,16 +37,25 @@ struct SpeakerLabel: Hashable, Sendable {
 }
 
 struct TranscriptSegment: Identifiable, Sendable {
-    let id = UUID()
+    let id: UUID
     let text: String
     /// Seconds since the recording started.
     let start: TimeInterval
     let end: TimeInterval
     let speaker: SpeakerLabel
     let source: AudioSource
+
+    init(id: UUID = UUID(), text: String, start: TimeInterval, end: TimeInterval, speaker: SpeakerLabel, source: AudioSource) {
+        self.id = id
+        self.text = text
+        self.start = start
+        self.end = end
+        self.speaker = speaker
+        self.source = source
+    }
 }
 
-enum SummaryProvider: String, CaseIterable, Identifiable {
+enum SummaryProvider: String, CaseIterable, Identifiable, Sendable {
     case ollama
     case openRouter
     case siliconFlow
@@ -91,4 +100,6 @@ enum SettingsKey {
     static let whisperModel = "whisperModel"
     static let expectedSpeakers = "expectedSpeakers"
     static let meetingMode = "meetingMode"
+    static let captureSystemAudio = "captureSystemAudio"
+    static let microphoneUID = "microphoneUID"
 }

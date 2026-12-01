@@ -1,0 +1,79 @@
+{
+  "assistance" : [
+
+  ],
+  "conversation" : [
+    {
+      "id" : "5486D791-22F0-4681-A038-1D4939019DBD",
+      "knowledge" : [
+        {
+          "documentID" : "01DCC437-8A9B-42FB-85ED-435865C77B57",
+          "id" : "7640DAE7-23E4-4967-9866-4119ED1370C3",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "按照验收条款，十二月四日能验收吗？请说明前提。",
+      "sourceTexts" : [
+        "69F1D8BF-EF7D-434C-B053-EC3BC1248E32",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "根据验收条款，十二月四日能否验收取决于测试结果是否通过并取得客户的书面确认。目前没有明确提到十二月四日的具体情况，因此无法确定这一天是否适合验收。",
+      "utteranceIDs" : [
+        "69F1D8BF-EF7D-434C-B053-EC3BC1248E32"
+      ]
+    },
+    {
+      "id" : "9BD1839F-7727-4056-85D7-7D3D7D3FCDAB",
+      "knowledge" : [
+        {
+          "documentID" : "01DCC437-8A9B-42FB-85ED-435865C77B57",
+          "id" : "7640DAE7-23E4-4967-9866-4119ED1370C3",
+          "paragraph" : 1,
+          "text" : "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日，也未规定额外收费。",
+          "title" : "验收条款",
+          "version" : 1
+        }
+      ],
+      "question" : "额外收费金额是多少？",
+      "sourceTexts" : [
+        "63E16647-7FF7-4207-8C53-32239DED34ED",
+        "我负责测试，十二月三日提交测试结果。",
+        "5D4A7176-49BD-4411-B324-753F3ED7DDDA",
+        "目前提议十二月七日上线，但要先得到客户确认，今天还不能定。",
+        "69F1D8BF-EF7D-434C-B053-EC3BC1248E32",
+        "按照验收条款，十二月四日能验收吗？"
+      ],
+      "status" : "insufficientEvidence",
+      "text" : "根据现有信息，无法确定额外收费金额。验收条款未规定额外收费，但测试结果需在十二月三日提交，且需客户确认后才能验收。目前提议十二月七日上线，但具体上线日期还需客户确认。",
+      "utteranceIDs" : [
+        "63E16647-7FF7-4207-8C53-32239DED34ED",
+        "5D4A7176-49BD-4411-B324-753F3ED7DDDA",
+        "69F1D8BF-EF7D-434C-B053-EC3BC1248E32"
+      ]
+    }
+  ],
+  "issue" : "辅助服务返回的内容无法解析，已保留原有记录，请重试。",
+  "knowledgeScope" : {
+    "documentIDs" : [
+      "01DCC437-8A9B-42FB-85ED-435865C77B57"
+    ],
+    "projectIDs" : [
+
+    ]
+  },
+  "notes" : [
+
+  ],
+  "preferences" : {
+    "distraction" : "moderate",
+    "minutesEnabled" : true,
+    "questionsEnabled" : true,
+    "remindersEnabled" : true
+  },
+  "revision" : 9,
+  "suggestionsPaused" : false
+}

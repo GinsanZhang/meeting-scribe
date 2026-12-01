@@ -1,0 +1,70 @@
+import Foundation
+import MeetingScribeCore
+
+/// Deterministic, visibly labelled interaction data for the isolated QA app only.
+@main struct SeedQA {
+    static func main() async throws {
+        let root = URL(fileURLWithPath: "/private/tmp/meeting-scribe-qa-data")
+        let archive = try MeetingArchive(directory: root.appendingPathComponent("Meetings"))
+        let id = UUID(uuidString: "5F5B7D79-DC2B-4BCA-80C9-87DAB53E51A4")!
+        if try await archive.list().records.contains(where: { $0.id == id }) {
+            if CommandLine.arguments.contains("--restore-explicit-scope") {
+                var state = try await archive.loadAssistant(for: id)
+                state.knowledgeScope.projectIDs = []
+                state.revision += 1
+                try await archive.saveAssistant(state, for: id)
+                print("Restored the fixture's original document-only scope; preserved note edits.")
+                return
+            }
+            print("QA fixture already exists; preserved edits.")
+            return
+        }
+        let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
+        let project = try await library.createProject(name: "交互测试项目")
+        let file = root.appendingPathComponent("演示交付安排.md")
+        try "# 交付安排\n\n约定 12 月 4 日验收、12 月 7 日上线。测试结果在验收前确认。".write(to: file, atomically: true, encoding: .utf8)
+        let doc = try await library.importFile(file, projectID: project.id)
+        var meeting = MeetingRecord(id: id, title: "交互验证 · 合成测试音", mode: .inPerson)
+        meeting.startedAt = Date()
+        meeting.endedAt = meeting.startedAt?.addingTimeInterval(16)
+        meeting.phase = .archived
+        meeting.projectID = project.id
+        meeting.failureMessage = "交互验证数据：文字与纪要为预设示例，语音为合成测试音；不代表真实转录或模型输出。"
+        let first = SpeakerIdentity(id: "speaker-1", name: "说话人 1")
+        let second = SpeakerIdentity(id: "speaker-2", name: "说话人 2")
+        meeting.utterances = [
+            Utterance(text: "安排是 12 月 4 日验收、12 月 7 日上线。", start: 0, end: 4, source: .microphone, speaker: first),
+            Utterance(text: "测试还需两天，12 月 4 日能发布吗？", start: 4, end: 8, source: .microphone, speaker: second),
+            Utterance(text: "需要再与客户确认，先不要改发布日期。", start: 8, end: 12, source: .microphone, speaker: first),
+            Utterance(text: "我会在 12 月 3 日提供测试结果。", start: 12, end: 16, source: .microphone, speaker: second)
+        ]
+        try await archive.save(meeting)
+        let samples = (0..<256_000).map { Float(sin(Double($0) * 2 * .pi * 330 / 16_000) * 0.03) }
+        try await archive.appendAudio(samples, source: .microphone, at: 0, to: id)
+        let speech = meeting.utterances
+        let output = AssistantOutput(notes: [
+            NoteProposal(kind: .topic, text: "核对验收、发布与测试条件", utteranceIDs: [speech[0].id, speech[1].id]),
+            NoteProposal(kind: .decision, text: "目前保留原发布日期，提前发布尚未决定", utteranceIDs: [speech[2].id]),
+            NoteProposal(kind: .action, text: "提供测试结果", utteranceIDs: [speech[3].id], ownerUtteranceID: speech[3].id, due: "12 月 3 日"),
+            NoteProposal(kind: .openQuestion, text: "是否提前发布仍需客户确认", utteranceIDs: [speech[1].id, speech[2].id])
+        ], assistance: [
+            AssistanceProposal(kind: .question, question: "12 月 4 日能发布吗？", text: "资料约定 12 月 4 日验收、12 月 7 日上线。提前发布尚无共识，还需要确认测试和客户条件。", status: .ready, utteranceIDs: [speech[0].id, speech[1].id, speech[2].id], passageIDs: doc.passages.map(\.id)),
+            AssistanceProposal(kind: .followUp, question: "测试结果能否满足验收条件？", text: "可以追问测试结果的验收标准和客户确认安排。", status: .ready, utteranceIDs: [speech[2].id, speech[3].id], priority: .important)
+        ])
+        let assistant = MeetingAssistant(model: FixtureModel(output: output), knowledgeLibrary: library)
+        await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [doc.id]))
+        await assistant.observe(meeting)
+        if let note = await assistant.snapshot().notes.first(where: { $0.kind == .action }) {
+            try await assistant.editNote(note.id, text: "整理测试结果，补充验收风险说明")
+            await assistant.observe(meeting)
+        }
+        try await archive.saveAssistant(await assistant.snapshot(), for: id)
+        _ = try await SpeakerDirectory(directory: root.appendingPathComponent("Speakers")).createContact(name: "陈宇（测试联系人）")
+        print("Seeded isolated QA data with explicit synthetic labels.")
+    }
+}
+
+private struct FixtureModel: AssistantGenerating {
+    let output: AssistantOutput
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput { output }
+}

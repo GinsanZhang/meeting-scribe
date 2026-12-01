@@ -1,0 +1,14 @@
+Model: large-v3-v20240930_626MB
+Physical memory bytes: 25769803776
+Fixture: fixture-v2.caf (synthetic speech; no microphone)
+Audio seconds: 11.2813125
+Model preparation seconds: 12.77098298072815
+Pipeline processing seconds: 4.623517036437988
+Error: none
+Quality check: passed (limited fixture checks; not full accuracy acceptance)
+Transcript:
+[0.019999999552965164-2.140000104904175] 安排是12月4日验收,
+[2.4600000381469727-4.199999809265137] 12月7日上线,
+[4.400000095367432-7.179999828338623] 测试结果在12月3日提供,
+[7.400000095367432-8.9399995803833] 是否提前发布,
+[9.199999809265137-11.15999984741211] 需要再与客户确认。
