@@ -293,6 +293,25 @@ import MeetingScribeCore
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("trash/\(record.id.uuidString)/assistant.json").path))
 }
 
+@Test func anUnreadableTrashEntryDoesNotHideOtherRecoverableMeetings() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    var readable = MeetingRecord(title: "可恢复会议", mode: .online)
+    readable.phase = .archived
+    try await archive.save(readable)
+    try await archive.moveToTrash(readable.id)
+
+    let broken = root.appendingPathComponent("trash/损坏目录")
+    try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+    try Data("不是有效会议记录".utf8).write(to: broken.appendingPathComponent("record.json"))
+
+    let listing = try await archive.listTrash()
+    #expect(listing.records.map(\.id) == [readable.id])
+    #expect(listing.unreadableCount == 1)
+    #expect(try await archive.trashedMeetings().map(\.id) == [readable.id])
+}
+
 @Test func historySearchFindsSpokenContentWithinTheChosenDates() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

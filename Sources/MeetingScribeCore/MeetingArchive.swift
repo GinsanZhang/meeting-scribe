@@ -185,11 +185,35 @@ public actor MeetingArchive {
     }
 
     public func trashedMeetings() throws -> [MeetingRecord] {
+        try listTrash().records
+    }
+
+    /// Lists recoverable meetings without allowing one incomplete or corrupt
+    /// trash entry to hide the rest of the recovery surface.
+    public func listTrash() throws -> ArchiveListing {
         let root = directory.appendingPathComponent("trash")
-        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
-        return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).map {
-            try JSONDecoder().decode(MeetingRecord.self, from: Data(contentsOf: $0.appendingPathComponent("record.json")))
+        guard FileManager.default.fileExists(atPath: root.path) else {
+            return ArchiveListing(records: [], unreadableCount: 0)
         }
+        let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        var readable: [MeetingRecord] = []
+        var unreadable = 0
+        for folder in folders {
+            let recordURL = folder.appendingPathComponent("record.json")
+            guard FileManager.default.fileExists(atPath: recordURL.path) else {
+                unreadable += 1
+                continue
+            }
+            do {
+                readable.append(try JSONDecoder().decode(MeetingRecord.self, from: Data(contentsOf: recordURL)))
+            } catch {
+                unreadable += 1
+            }
+        }
+        return ArchiveListing(
+            records: readable.sorted { ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast) },
+            unreadableCount: unreadable
+        )
     }
 
     private func trashAssets(_ id: UUID, folder: URL) -> [(URL, URL)] {
