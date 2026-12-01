@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+sh "$project_root/scripts/swift.sh" build >/dev/null
 binary_directory=$(sh "$project_root/scripts/swift.sh" build --show-bin-path)
 scratch=/private/tmp/meeting-scribe-speaker-check
 mkdir -p "$scratch"
