@@ -1021,6 +1021,49 @@ private struct UnverifiedAutomaticConclusionModel: AssistantGenerating {
     }
 }
 
+@Test func aFocusedAutomaticQuestionCannotSelectAnUnprioritizedKnowledgeConflict() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let firstFile = root.appendingPathComponent("条款A.txt")
+    let secondFile = root.appendingPathComponent("条款B.txt")
+    try "验收条款 A：测试通过并取得客户书面确认后才可验收。未注明优先级。".write(to: firstFile, atomically: true, encoding: .utf8)
+    try "补充验收条款 B：只要测试通过即可验收。未注明签署日期或优先级。".write(to: secondFile, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let first = try await library.importFile(firstFile)
+    let second = try await library.importFile(secondFile)
+    let passages = try await library.search("两份条款现在应按哪份执行？", scope: KnowledgeScope(documentIDs: [first.id, second.id]))
+    let firstPassage = try #require(passages.first { $0.documentID == first.id })
+    let secondPassage = try #require(passages.first { $0.documentID == second.id })
+    var meeting = MeetingRecord(title: "自动补查冲突护栏", mode: .online)
+    let question = Utterance(text: "两份条款现在应按哪份执行？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [question]
+    let assistant = MeetingAssistant(
+        model: ConflictingFocusedAnswerModel(passageIDs: [firstPassage.id, secondPassage.id]),
+        knowledgeLibrary: library
+    )
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [first.id, second.id]))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first { $0.kind == .question })
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.text.contains("优先级") || card.text.contains("不能确定"))
+}
+
+private struct ConflictingFocusedAnswerModel: AssistantGenerating {
+    let passageIDs: [UUID]
+
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput {
+        guard let selected = context.meeting.utterances.first else { return AssistantOutput() }
+        if context.question == nil { return AssistantOutput() }
+        return AssistantOutput(answer: AnswerProposal(
+            text: "两份条款不一致，目前应按补充验收条款 B 执行。",
+            utteranceIDs: [selected.id], status: .ready, passageIDs: passageIDs
+        ))
+    }
+}
+
 private struct KnowledgeAdviceModel: AssistantGenerating {
     func generate(_ context: AssistantContext) async throws -> AssistantOutput {
         AssistantOutput(assistance: [AssistanceProposal(kind: .question, question: "周五上线吗？", text: context.knowledge.first?.text ?? "缺少资料", status: .ready, utteranceIDs: context.meeting.utterances.map(\.id), passageIDs: context.knowledge.map(\.id))])

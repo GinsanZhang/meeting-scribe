@@ -428,3 +428,11 @@
 | `aFocusedAutomaticQuestionWithAnUnverifiedKnowledgeConclusionCannotBeShownReady` | focused 补查携带资料引用但把条件性结论写成确定结论时，可能直接显示 ready | 补查分支识别未核实的资料结论，降级为依据不足并保留引用供用户核对 |
 
 本轮按红→绿完成；核心回归增至 **159/159**。真实模型仍需在固定数据集上做人工语义复核。
+
+## 自动问题补查的冲突资料优先级护栏（160）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `aFocusedAutomaticQuestionCannotSelectAnUnprioritizedKnowledgeConflict` | focused 补查在两份资料冲突且未给出优先级时，可能直接选择其中一版 | 补查分支复用冲突优先级检查，明确提示不能确定并要求核对适用版本 |
+
+本轮按红→绿完成；核心回归增至 **160/160**。真实资料版本和人工确认仍需按 A-07 验收。

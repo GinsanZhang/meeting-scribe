@@ -911,14 +911,21 @@ public actor MeetingAssistant {
                     && Self.hasUnverifiedKnowledgeConclusion(answer.text, question: card.question)
                 let unresolvedKnowledgeConditions = answer.status == .ready && knowledgeCitationRequired
                     && Self.leavesKnowledgeConditionsUnresolved(answer.text)
+                let unsupportedConflictSelection = Self.selectsUnprioritizedConflict(
+                    answer.text,
+                    question: card.question,
+                    sources: meeting.utterances.map(\.text) + knowledge.map(\.text)
+                )
                 let missingTimelineFacts = Self.missingTimelineFacts(for: card.question, answer: answer.text, evidence: meeting.utterances)
                 let supported = referencesValid && topicMatches && missingKnowledgeConditions.isEmpty
                     && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion
-                    && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
+                    && !unresolvedKnowledgeConditions && !unsupportedConflictSelection && missingTimelineFacts.isEmpty
                     && (!answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty)
                 let explainsMissing = referencesValid && answer.status == .insufficientEvidence
                 state.assistance[index].text = !topicMatches
                     ? Self.missingTopicExplanation(for: card.question)
+                    : unsupportedConflictSelection
+                    ? Self.unprioritizedConflictExplanation
                     : missingKnowledgeCitation
                     ? "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
                     : unsupportedKnowledgeConclusion
