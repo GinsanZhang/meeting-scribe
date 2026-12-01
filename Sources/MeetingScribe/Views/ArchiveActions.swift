@@ -8,6 +8,7 @@ struct ArchiveActions: View {
     @State private var deleting = false
     @State private var cleaningAudio = false
     @State private var exported = false
+    @State private var exportFailure: String?
     @State private var addedToKnowledge = false
     var body: some View {
         Menu {
@@ -28,6 +29,14 @@ struct ArchiveActions: View {
             Button("取消", role: .cancel) {}
         }
         .alert("已导出", isPresented: $exported) { Button("完成", role: .cancel) {} }
+        .alert("导出失败", isPresented: Binding(
+            get: { exportFailure != nil },
+            set: { if !$0 { exportFailure = nil } }
+        )) {
+            Button("完成", role: .cancel) {}
+        } message: {
+            Text(exportFailure ?? "无法写入导出文件，请检查目标位置后重试。")
+        }
         .alert("已收录确认过的纪要", isPresented: $addedToKnowledge) { Button("完成", role: .cancel) {} }
     }
 
@@ -37,7 +46,14 @@ struct ArchiveActions: View {
         panel.nameFieldStringValue = record.title.replacingOccurrences(of: "/", with: "-") + (format == .pdf ? ".pdf" : ".md")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            Task { exported = await session.exportMeeting(record.id, to: url, format: format) }
+            Task {
+                let succeeded = await session.exportMeeting(record.id, to: url, format: format)
+                if succeeded {
+                    exported = true
+                } else {
+                    exportFailure = session.issue ?? "无法写入导出文件，请检查目标位置后重试。"
+                }
+            }
         }
     }
 }

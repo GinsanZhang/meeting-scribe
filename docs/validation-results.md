@@ -6,7 +6,7 @@
 
 | 范围 | 结果与限制 |
 |---|---|
-| 核心行为 | 156 项完整回归通过；本地磁盘、PCM/CAF、PDF 为实际实现，系统采集与推理使用外部边界替身 |
+| 核心行为 | 157 项完整回归通过；本地磁盘、PCM/CAF、PDF 为实际实现，系统采集与推理使用外部边界替身 |
 | 构建 | Debug 与 Release 构建通过；下述转录配置修正后的 Release 复核也通过 |
 | 原生回听 | 隔离 QA 中真实合成音频播放、暂停、切换和进度通过；麦克风引擎已尽力启用 Apple voice processing，但未验证录制同时回放的实际声学回声 |
 | 原生修订与身份 | 待办修订后重开、确认/完成分离、说话人范围关联/撤销、资料范围独立通过 |
@@ -80,7 +80,7 @@ Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次
 
 - 红灯：本地 `qwen2.5:7b` 在“额外收费金额是多少？”上曾返回验收日期等无关内容；自动回答也可能引用条款却漏掉“测试通过”这一明确前提。
 - 绿灯：手动/自动问答现在要求金额问题正文包含金额/费用语义，否则降级并提示补充报价或计费条款；引用资料的高风险前提（如测试、确认、验收）未完整出现在回答中时，降级并列出缺失前提，且保留“来源/待核对”提示优先级。
-- TDD 证据：新增 `anInsufficientAmountAnswerStillExplainsTheMissingAmountWhenModelTextIsOffTopic`、`anAutomaticAmountQuestionWithAnOffTopicAnswerIsKeptAsInsufficientEvidence`、`anAutomaticKnowledgeAnswerKeepsEveryExplicitPrerequisiteFromTheCitedPassage`；完整核心回归随后为 **156/156**，并新增会中问答历史检索与导出引用覆盖。
+- TDD 证据：新增 `anInsufficientAmountAnswerStillExplainsTheMissingAmountWhenModelTextIsOffTopic`、`anAutomaticAmountQuestionWithAnOffTopicAnswerIsKeptAsInsufficientEvidence`、`anAutomaticKnowledgeAnswerKeepsEveryExplicitPrerequisiteFromTheCitedPassage`；完整核心回归随后为 **157/157**，并新增会中问答历史检索、导出引用和导出失败边界覆盖。
 - 最终隔离模型复测：`sh scripts/check-assistant.sh qwen2.5:7b`，仅合成会议/TXT，报告显示 `passed limited fixture checks; manual review still required`，耗时约 16.65 秒（自动）与 4.78 秒（有资料问题）。结果目录：`/private/tmp/meeting-scribe-assistant-check/C0C496AE-08DE-44CD-9930-46F33A9A7579`。
 
 后续需扩大固定语音与辅助用例，建立质量与延迟门槛。真实设备录制、说话人、长会、回声与全部 UI 路径仍待执行。

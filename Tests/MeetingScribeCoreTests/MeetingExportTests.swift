@@ -79,6 +79,19 @@ import MeetingScribeCore
     #expect(text.contains("已就绪"))
 }
 
+@Test func exportToAnUnavailableDestinationFailsWithoutReportingSuccess() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var record = MeetingRecord(title: "导出失败", mode: .online)
+    record.utterances = [Utterance(text: "保留会议内容", start: 0, end: 1, source: .system, speaker: .remote)]
+    let unavailable = root.appendingPathComponent("missing").appendingPathComponent("会议.md")
+
+    #expect(throws: (any Error).self) {
+        try MeetingExporter().write(record: record, assistant: AssistantState(), to: unavailable, format: .markdown)
+    }
+    #expect(!FileManager.default.fileExists(atPath: unavailable.path))
+}
+
 private struct ExportFixtureModel: AssistantGenerating {
     let output: AssistantOutput
     func generate(_ context: AssistantContext) async throws -> AssistantOutput { output }
