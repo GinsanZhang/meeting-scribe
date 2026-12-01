@@ -674,6 +674,8 @@ public actor MeetingAssistant {
                     && knowledgeCitationRequired && proposal.passageIDs.isEmpty
                 let unsupportedKnowledgeConclusion = proposal.kind == .question && proposal.status == .ready
                     && knowledgeCitationRequired && Self.hasUnverifiedKnowledgeConclusion(proposal.text, question: proposal.question)
+                let missingTimelineFacts = proposal.kind == .question
+                    ? Self.missingTimelineFacts(for: proposal.question, answer: proposal.text, evidence: meeting.utterances) : []
                 let lacksAnswer = proposal.kind == .question && (proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || Self.questionKey(proposal.text) == Self.questionKey(proposal.question))
                 let cardText: String
@@ -686,13 +688,15 @@ public actor MeetingAssistant {
                     cardText = "当前资料与现场原话不足以直接下结论；以下内容仅作待核对的候选解读：\n\(proposal.text)" + appendix
                 } else if !missingKnowledgeConditions.isEmpty {
                     cardText = Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
+                } else if !missingTimelineFacts.isEmpty {
+                    cardText = proposal.text + "\n相关会议原话（请核对）：\n" + missingTimelineFacts.prefix(2).joined(separator: "\n")
                 } else {
                     cardText = valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。"
                 }
                 let card = AssistanceCard(
                     id: UUID(), kind: proposal.kind, question: proposal.question,
                     text: cardText,
-                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
+                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion && missingTimelineFacts.isEmpty ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
                     utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
                     priority: proposal.priority,
                     knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },

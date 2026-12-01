@@ -404,6 +404,40 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.text.contains("十二月七日"))
 }
 
+@Test func anAutomaticQuestionCannotHideKnownTimelineFactsFromItsAnswer() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收条款.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let passage = try #require(try await library.search("按照验收条款，十二月四日能验收吗？", scope: KnowledgeScope(documentIDs: [document.id])).first)
+    var meeting = MeetingRecord(title: "自动问题时间线护栏", mode: .online)
+    let owner = Utterance(text: "我负责测试，十二月三日提交测试结果。", start: 0, end: 3, source: .microphone, speaker: .you)
+    let condition = Utterance(text: "十二月七日上线前需获得客户确认。", start: 3, end: 6, source: .system, speaker: .remote)
+    let question = Utterance(text: "按照验收条款，十二月四日能验收吗？", start: 6, end: 9, source: .system, speaker: .remote)
+    meeting.utterances = [owner, condition, question]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(
+            kind: .question,
+            question: question.text,
+            text: "十二月四日能验收，前提是测试通过并取得客户书面确认。",
+            status: .ready,
+            utteranceIDs: [question.id],
+            passageIDs: [passage.id]
+        )
+    ])), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first { $0.kind == .question })
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.text.contains("十二月三日"))
+    #expect(card.text.contains("十二月七日"))
+}
+
 @Test func aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

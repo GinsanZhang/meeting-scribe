@@ -436,3 +436,11 @@
 | `aFocusedAutomaticQuestionCannotSelectAnUnprioritizedKnowledgeConflict` | focused 补查在两份资料冲突且未给出优先级时，可能直接选择其中一版 | 补查分支复用冲突优先级检查，明确提示不能确定并要求核对适用版本 |
 
 本轮按红→绿完成；核心回归增至 **160/160**。真实资料版本和人工确认仍需按 A-07 验收。
+
+## 自动问题时间线事实护栏（161）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `anAutomaticQuestionCannotHideKnownTimelineFactsFromItsAnswer` | 实时自动问题回答可能遗漏会议中已经出现的关键日期，仍显示 ready | 自动问题在进入 ready 前核对相关日期，并把遗漏的会议原话带入“请核对”提示 |
+
+本轮按红→绿完成；核心回归增至 **161/161**。真实模型的时间线覆盖仍需固定数据集人工复核。
