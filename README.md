@@ -19,7 +19,7 @@ Meeting Scribe is a personal digital secretary that supports you during that wor
 | Who speaks | You decide whether and how to use each suggestion | The secretary can speak in the meeting within the participation mode you choose |
 | Shared foundation | Live record, meeting context, knowledge-base retrieval, supporting sources | Builds on the same record, context, knowledge, and sources |
 
-Stage 1 is the current product development scope, not a claim that these features are already implemented. Stage 2 adds actual participation; it is more than an improved private suggestion interface. Its meeting connection, voice output, and rules for when to speak will be designed separately.
+Stage 1 is the current implementation scope: its core behavior and native interface are implemented, with real-device recording, model quality, latency, and full acceptance still tracked separately. Stage 2 adds actual participation; it is more than an improved private suggestion interface. Its meeting connection, voice output, and rules for when to speak will be designed separately.
 
 ### Stage 1 capabilities (target experience)
 
