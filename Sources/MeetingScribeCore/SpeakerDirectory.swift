@@ -118,7 +118,11 @@ public actor SpeakerDirectory {
             scores[voice.contactID] = max(scores[voice.contactID] ?? -1, similarity)
         }
         let ordered = scores.sorted { $0.value > $1.value }
-        guard let first = ordered.first, first.value >= 0.90,
+        // With only one remembered reference there is no competing score to
+        // establish a margin. Use a higher absolute bar so a lookalike voice
+        // remains unknown instead of becoming a misleading recommendation.
+        let minimumSimilarity: Float = ordered.count == 1 ? 0.97 : 0.90
+        guard let first = ordered.first, first.value >= minimumSimilarity,
               ordered.count == 1 || first.value - ordered[1].value >= 0.08,
               let contact = storage.contacts.first(where: { $0.id == first.key }) else { return nil }
         return VoiceCandidate(contact: contact, similarity: first.value)

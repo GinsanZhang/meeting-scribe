@@ -77,6 +77,20 @@ import MeetingScribeCore
     #expect(await reopened.contacts().map(\.name) == ["陈宇"])
 }
 
+@Test func aSingleRememberedVoiceNeedsHighConfidenceBeforeSuggestingAnIdentity() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let reference = VoiceObservation(embedding: [1, 0, 0], modelID: "fixture-speaker-v1", duration: 5, rms: 0.1, hasOverlap: false)
+    _ = try await directory.rememberVoice(for: contact.id, observation: reference)
+
+    let lookalike = VoiceObservation(
+        embedding: [0.966, 0.258, 0], modelID: "fixture-speaker-v1", duration: 4, rms: 0.1, hasOverlap: false
+    )
+    #expect(await directory.matchVoice(lookalike) == nil)
+}
+
 @Test func unsuitableVoiceReferencesAreRejectedWithoutSavingAMemory() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

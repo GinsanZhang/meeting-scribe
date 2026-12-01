@@ -21,7 +21,7 @@
 - `sh scripts/check-platform.sh`（受控本机权限）：枚举到 2 个输入设备，默认设备可用；隔离合成 Keychain 保存/替换/读取/删除通过，未打印凭据。
 - `sh scripts/check-audio-callback.sh`（受控本机权限）：合成回调收到 7 次 1600 帧，输出 `Software-only audio callback completed`；未打开用户麦克风。
 - `sh scripts/check-export.sh`：Markdown/PDF 生成并落盘，PDF 为 4 页 A4、未加密；未读取正式会议。
-- 同轮 `sh scripts/check-speakers.sh` 复跑仍显示中文合成声线相似度反转（同声线 0.95057、不同声线 0.96688，轮换均归同一组），因此继续保留“中文真人声纹阈值与音质待校准”的发布缺口；没有依据单一样本调整阈值或宣称声纹质量通过。
+- 同轮 `sh scripts/check-speakers.sh` 复跑仍显示中文合成声线相似度反转（同声线 0.95057、不同声线 0.96688，轮换均归同一组）；单条记忆声纹的 0.97 高置信度护栏已阻止陌生声线推荐，但同声线也会保留为未知，因此继续保留“中文真人声纹阈值与音质待校准”的发布缺口。
 
 ### 最近一次隔离原生 QA
 
