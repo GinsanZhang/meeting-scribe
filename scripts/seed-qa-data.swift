@@ -9,6 +9,25 @@ import MeetingScribeCore
         let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
         let id = UUID(uuidString: "5F5B7D79-DC2B-4BCA-80C9-87DAB53E51A4")!
         let recoveryID = UUID(uuidString: "A4A0A6F1-68CF-4A70-9B5E-1EBB96A46D6D")!
+        let cleanedID = UUID(uuidString: "D2B8A0AF-4D25-4D02-9F7B-1DF9C5EACB78")!
+        if CommandLine.arguments.contains("--add-cleaned-audio-fixture") {
+            if try await archive.list().records.contains(where: { $0.id == cleanedID }) {
+                print("Cleaned-audio QA fixture already exists; preserved edits.")
+                return
+            }
+            var cleaned = MeetingRecord(id: cleanedID, title: "隔离清理 · 文字保留", mode: .online)
+            cleaned.startedAt = Date().addingTimeInterval(-45)
+            cleaned.endedAt = Date().addingTimeInterval(-30)
+            cleaned.phase = .archived
+            cleaned.failureMessage = "隔离清理数据：录音已按规则移除；文字和纪要仍保留。"
+            cleaned.utterances = [Utterance(text: "这段文字在录音清理后仍可查看。", start: 0, end: 4, source: .microphone, speaker: SpeakerIdentity(id: "cleaned-speaker", name: "说话人 1"))]
+            try await archive.save(cleaned)
+            let samples = (0..<64_000).map { Float(sin(Double($0) * 2 * .pi * 330 / 16_000) * 0.03) }
+            try await archive.appendAudio(samples, source: .microphone, at: 0, to: cleanedID)
+            try await archive.removeAudio(cleanedID, at: Date())
+            print("Added a cleaned-audio fixture to the isolated QA archive.")
+            return
+        }
         if CommandLine.arguments.contains("--add-recovery-fixture") {
             if try await archive.list().records.contains(where: { $0.id == recoveryID }) {
                 print("Recovery QA fixture already exists; preserved edits.")
