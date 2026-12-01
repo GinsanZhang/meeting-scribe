@@ -6,6 +6,7 @@ import MeetingScribeCore
     static func main() async throws {
         let root = URL(fileURLWithPath: "/private/tmp/meeting-scribe-qa-data")
         let archive = try MeetingArchive(directory: root.appendingPathComponent("Meetings"))
+        let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
         let id = UUID(uuidString: "5F5B7D79-DC2B-4BCA-80C9-87DAB53E51A4")!
         if try await archive.list().records.contains(where: { $0.id == id }) {
             if CommandLine.arguments.contains("--restore-explicit-scope") {
@@ -16,10 +17,34 @@ import MeetingScribeCore
                 print("Restored the fixture's original document-only scope; preserved note edits.")
                 return
             }
+            if CommandLine.arguments.contains("--add-manual-exchange") {
+                let meeting = try await archive.load(id)
+                let state = try await archive.loadAssistant(for: id)
+                guard state.conversation.isEmpty, let selected = meeting.utterances.dropFirst().first else {
+                    print("QA fixture already has a manual exchange, or has no selectable speech.")
+                    return
+                }
+                let passage = state.assistance.first?.knowledge.first
+                let answer = AnswerProposal(
+                    text: "资料记录 12 月 4 日验收、12 月 7 日上线；是否提前发布仍需确认测试结果和客户条件。",
+                    utteranceIDs: [selected.id],
+                    status: .ready,
+                    passageIDs: passage.map { [$0.id] } ?? []
+                )
+                let assistant = MeetingAssistant(
+                    model: FixtureModel(output: AssistantOutput(answer: answer)),
+                    knowledgeLibrary: library,
+                    initialState: state,
+                    initialMeeting: meeting
+                )
+                await assistant.ask("交付日期与之前安排有什么差异？", in: meeting, selectedUtteranceID: selected.id)
+                try await archive.saveAssistant(await assistant.snapshot(), for: id)
+                print("Added a cited manual exchange to the isolated QA fixture.")
+                return
+            }
             print("QA fixture already exists; preserved edits.")
             return
         }
-        let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
         let project = try await library.createProject(name: "交互测试项目")
         let file = root.appendingPathComponent("演示交付安排.md")
         try "# 交付安排\n\n约定 12 月 4 日验收、12 月 7 日上线。测试结果在验收前确认。".write(to: file, atomically: true, encoding: .utf8)
