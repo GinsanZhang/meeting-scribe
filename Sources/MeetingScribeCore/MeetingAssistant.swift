@@ -450,27 +450,31 @@ public actor MeetingAssistant {
                 let topicMatches = Self.answerAddressesQuestion(answer.text, question: text)
                 let knowledgeCitationRequired = !knowledge.isEmpty && Self.requiresKnowledgeCitation(for: text)
                 let missingKnowledgeCitation = answer.status == .ready && knowledgeCitationRequired && answer.passageIDs.isEmpty
+                let missingKnowledgeConditions = knowledgeCitationRequired
+                    ? Self.missingKnowledgeConditions(in: answer.text, sources: knowledge.map(\.text)) : []
                 let sourceTexts = evidence.map(\.text) + knowledge.map(\.text)
                 let unsupportedConflictSelection = Self.selectsUnprioritizedConflict(answer.text, question: text, sources: sourceTexts)
                 let unresolvedKnowledgeConditions = answer.status == .ready && knowledgeCitationRequired
                     && Self.leavesKnowledgeConditionsUnresolved(answer.text)
                 let missingTimelineFacts = Self.missingTimelineFacts(for: text, answer: answer.text, evidence: evidence)
                 let valid = referencesValid && hasEvidence && (answer.status != .ready || topicMatches) && !unsupportedConflictSelection
-                    && !missingKnowledgeCitation && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
+                    && !missingKnowledgeCitation && missingKnowledgeConditions.isEmpty && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
                 let explainsMissingEvidence = referencesValid && answer.status == .insufficientEvidence
                     && !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let safeText: String
-                if answer.status == .ready && !topicMatches {
+                if !topicMatches {
                     safeText = Self.missingTopicExplanation(for: text)
                 } else if missingKnowledgeCitation {
                     safeText = "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
                 } else if unsupportedConflictSelection {
                     safeText = Self.unprioritizedConflictExplanation
+                } else if !missingKnowledgeConditions.isEmpty {
+                    safeText = Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
                 } else {
                     let timeline = missingTimelineFacts.prefix(2).joined(separator: "\n")
                     safeText = timeline.isEmpty ? answer.text : answer.text + "\n相关会议原话（请核对）：\n" + timeline
                 }
-                state.conversation[index].text = (answer.status == .ready && !topicMatches) || missingKnowledgeCitation || unsupportedConflictSelection
+                state.conversation[index].text = !topicMatches || missingKnowledgeCitation || !missingKnowledgeConditions.isEmpty || unsupportedConflictSelection
                     || unresolvedKnowledgeConditions || !missingTimelineFacts.isEmpty || valid || explainsMissingEvidence
                     ? safeText : "缺少可核对的来源，请补充资料或确认现场信息。"
                 state.conversation[index].status = valid && answer.status == .ready ? .ready : .insufficientEvidence
@@ -663,16 +667,32 @@ public actor MeetingAssistant {
                     && Set(proposal.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
                 let questionContext = ([proposal.question] + meeting.utterances.filter { proposal.utteranceIDs.contains($0.id) }.map(\.text)).joined(separator: " ")
                 let knowledgeCitationRequired = !knowledge.isEmpty && Self.requiresKnowledgeCitation(for: questionContext)
+                let topicMatches = proposal.kind != .question || Self.answerAddressesQuestion(proposal.text, question: proposal.question)
+                let missingKnowledgeConditions = proposal.kind == .question && knowledgeCitationRequired
+                    ? Self.missingKnowledgeConditions(in: proposal.text, sources: knowledge.map(\.text)) : []
                 let missingKnowledgeCitation = proposal.kind == .question && proposal.status == .ready
                     && knowledgeCitationRequired && proposal.passageIDs.isEmpty
                 let unsupportedKnowledgeConclusion = proposal.kind == .question && proposal.status == .ready
                     && knowledgeCitationRequired && Self.hasUnverifiedKnowledgeConclusion(proposal.text, question: proposal.question)
                 let lacksAnswer = proposal.kind == .question && (proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || Self.questionKey(proposal.text) == Self.questionKey(proposal.question))
+                let cardText: String
+                if !topicMatches {
+                    cardText = Self.missingTopicExplanation(for: proposal.question)
+                } else if missingKnowledgeCitation {
+                    cardText = "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
+                } else if unsupportedKnowledgeConclusion {
+                    let appendix = missingKnowledgeConditions.isEmpty ? "" : "\n" + Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
+                    cardText = "当前资料与现场原话不足以直接下结论；以下内容仅作待核对的候选解读：\n\(proposal.text)" + appendix
+                } else if !missingKnowledgeConditions.isEmpty {
+                    cardText = Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
+                } else {
+                    cardText = valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。"
+                }
                 let card = AssistanceCard(
                     id: UUID(), kind: proposal.kind, question: proposal.question,
-                    text: missingKnowledgeCitation ? "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。" : (unsupportedKnowledgeConclusion ? "当前资料与现场原话不足以直接下结论；以下内容仅作待核对的候选解读：\n\(proposal.text)" : (valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。")),
-                    status: valid && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
+                    text: cardText,
+                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
                     utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
                     priority: proposal.priority,
                     knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },
@@ -728,8 +748,8 @@ public actor MeetingAssistant {
         let answer = answer.lowercased()
         let amountTerms = ["金额", "费用", "收费", "报价", "成本", "价格", "多少钱", "amount", "fee", "cost", "price"]
         guard amountTerms.contains(where: question.contains) else { return true }
-        let missingTerms = ["没有", "未提供", "缺少", "无法确定", "尚未确认", "待补充", "不足", "not provided", "unknown", "insufficient"]
-        return amountTerms.contains(where: answer.contains) || missingTerms.contains(where: answer.contains)
+        let amountContextTerms = amountTerms + ["计费", "计价", "单价", "收费标准", "费用标准", "billing", "pricing"]
+        return amountContextTerms.contains(where: answer.contains)
     }
 
     private static func missingTopicExplanation(for question: String) -> String {
@@ -767,6 +787,47 @@ public actor MeetingAssistant {
         guard definitive.contains(where: normalizedAnswer.contains) else { return false }
         let qualifying = ["取决于", "前提", "条件是", "待确认", "尚未确认", "需要确认", "需确认", "无法确定", "不能确定", "依据不足", "请核实", "请确认", "subject to", "depends on"]
         return !qualifying.contains(where: normalizedAnswer.contains)
+    }
+
+    /// Cited material often contains multiple prerequisites. A model may cite
+    /// the right passage while silently dropping one of those prerequisites;
+    /// keep the answer conservative and name the omitted conditions.
+    private static func knowledgeConditionTerms(in sources: [String]) -> [String] {
+        let conditionMarkers = ["必须", "需要", "需", "要求", "条件", "后才", "之前", "之前才", "before", "must", "required"]
+        let groups: [(label: String, variants: [String])] = [
+            ("测试", ["测试"]),
+            ("确认", ["客户确认", "书面确认", "确认"]),
+            ("审批", ["审批"]),
+            ("签署", ["签署"]),
+            ("付款", ["付款"]),
+            ("验收", ["验收"]),
+            ("上线", ["上线"]),
+            ("交付", ["交付"])
+        ]
+        return groups.compactMap { group in
+            sources.contains { source in
+                let normalized = source.lowercased()
+                return group.variants.contains(where: normalized.contains)
+                    && conditionMarkers.contains { normalized.contains($0) }
+            }
+            ? group.label : nil
+        }
+    }
+
+    private static func missingKnowledgeConditions(in answer: String, sources: [String]) -> [String] {
+        let normalizedAnswer = answer.lowercased()
+        return knowledgeConditionTerms(in: sources).filter { term in
+            switch term {
+            case "确认": return !["客户确认", "书面确认", "确认"].contains(where: normalizedAnswer.contains)
+            default: return !normalizedAnswer.contains(term)
+            }
+        }
+    }
+
+    private static func missingKnowledgeConditionExplanation(_ missing: [String], sources: [String]) -> String {
+        let all = knowledgeConditionTerms(in: sources)
+        let conditions = all.isEmpty ? missing : all
+        return "引用资料中的前提（\(conditions.joined(separator: "、"))）尚未完整体现，缺少：\(missing.joined(separator: "、"))；当前不能确定，请核对这些条件后再作答。"
     }
 
     private static func leavesKnowledgeConditionsUnresolved(_ answer: String) -> Bool {
@@ -841,9 +902,18 @@ public actor MeetingAssistant {
                 }
                 let referencesValid = Set(answer.utteranceIDs).isSubset(of: available)
                     && Set(answer.passageIDs).isSubset(of: Set(knowledge.map(\.id)))
-                let supported = referencesValid && (!answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty)
+                let topicMatches = Self.answerAddressesQuestion(answer.text, question: card.question)
+                let knowledgeCitationRequired = !knowledge.isEmpty && Self.requiresKnowledgeCitation(for: card.question)
+                let missingKnowledgeConditions = knowledgeCitationRequired
+                    ? Self.missingKnowledgeConditions(in: answer.text, sources: knowledge.map(\.text)) : []
+                let supported = referencesValid && topicMatches && missingKnowledgeConditions.isEmpty
+                    && (!answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty)
                 let explainsMissing = referencesValid && answer.status == .insufficientEvidence
-                state.assistance[index].text = supported || explainsMissing ? answer.text : "缺少可核对的来源，请补充资料或确认现场信息。"
+                state.assistance[index].text = !topicMatches
+                    ? Self.missingTopicExplanation(for: card.question)
+                    : !missingKnowledgeConditions.isEmpty
+                    ? Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
+                    : (supported || explainsMissing ? answer.text : "缺少可核对的来源，请补充资料或确认现场信息。")
                 state.assistance[index].status = supported && answer.status == .ready ? .ready : .insufficientEvidence
                 if !currentKnowledge { state.assistance[index].status = .stale }
                 var seen = Set<UUID>()

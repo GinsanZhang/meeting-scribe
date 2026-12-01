@@ -347,6 +347,36 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.utteranceIDs == [speech.id])
 }
 
+@Test func anInsufficientAmountAnswerStillExplainsTheMissingAmountWhenModelTextIsOffTopic() async throws {
+    var meeting = MeetingRecord(title: "依据不足的金额问题", mode: .online)
+    let speech = Utterance(text: "十二月四日可以验收。", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+        text: "现有资料不足，无法确定。", utteranceIDs: [speech.id], status: .insufficientEvidence))))
+
+    await assistant.ask("验收费用是多少？", in: meeting)
+
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .insufficientEvidence)
+    #expect(answer.text.contains("费用") || answer.text.contains("金额"))
+    #expect(answer.text != "现有资料不足，无法确定。")
+}
+
+@Test func anAutomaticAmountQuestionWithAnOffTopicAnswerIsKeptAsInsufficientEvidence() async throws {
+    var meeting = MeetingRecord(title: "自动问题金额护栏", mode: .online)
+    let question = Utterance(text: "验收费用是多少？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [question]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(kind: .question, question: question.text, text: "十二月四日可以验收。", status: .ready, utteranceIDs: [question.id])
+    ])))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first)
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.text.contains("费用") || card.text.contains("金额"))
+}
+
 @Test func anUnresolvedGroundedAnswerCarriesKnownTimelineFactsAndIsNotShownReady() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -893,6 +923,33 @@ private struct KnowledgeAnswerModel: AssistantGenerating {
     #expect(card.status == .insufficientEvidence)
     #expect(card.text.contains("待核对"))
     #expect(card.knowledge.map(\.id) == [passage.id])
+}
+
+@Test func anAutomaticKnowledgeAnswerKeepsEveryExplicitPrerequisiteFromTheCitedPassage() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收前提.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let passage = try #require(try await library.search("按照验收条款，周五能验收吗？", scope: KnowledgeScope(documentIDs: [document.id])).first)
+    var meeting = MeetingRecord(title: "自动问题前提完整性", mode: .online)
+    let question = Utterance(text: "按照验收条款，周五能验收吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [question]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(kind: .question, question: question.text,
+            text: "目前没有客户书面确认，周五能否验收尚不确定。", status: .ready,
+            utteranceIDs: [question.id], passageIDs: [passage.id])
+    ])), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first)
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.text.contains("测试"))
+    #expect(card.text.contains("确认"))
 }
 
 private struct KnowledgeAdviceModel: AssistantGenerating {

@@ -334,3 +334,13 @@
 - 红：独立 QA 注入不完整回收站目录后，提示先显示为字面量 `(trash.unreadableCount)`，且回收站 sheet 没有就近提示。
 - 绿：修正字符串插值，并在回收站 sheet 内显示实际不可读数量、保留可恢复列表和“关闭提示”按钮；独立包 `com.meeting-scribe.qa.warning` 复测显示“回收站有 1 条记录”。
 - 修正后完整核心回归仍为 **151/151**，Release QA 包构建并签名通过。
+
+## 金额问题相关性与引用前提完整性护栏（154）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `anInsufficientAmountAnswerStillExplainsTheMissingAmountWhenModelTextIsOffTopic` | 模型返回 `insufficientEvidence` 但正文只说“无法确定”，没有说明金额缺口 | 金额问题统一展示费用/金额缺口，并提示补充报价或计费条款 |
+| `anAutomaticAmountQuestionWithAnOffTopicAnswerIsKeptAsInsufficientEvidence` | 自动问题把验收日期答案标为 ready | 自动问题复用相关性护栏，降级为依据不足 |
+| `anAutomaticKnowledgeAnswerKeepsEveryExplicitPrerequisiteFromTheCitedPassage` | 引用条款但漏掉“测试通过”前提，仍可作为候选答案展示 | 识别测试、确认、验收等资料前提；缺失时降级并列出缺失项，同时保留来源/待核对提示 |
+
+本轮红→绿后完整核心回归为 **154/154**，Release 构建与签名通过；隔离 `qwen2.5:7b` 合成四场景复测通过限定检查。模型检查仍只覆盖固定夹具，不替代真实会议语义、延迟、设备和 A01–A22 验收。
