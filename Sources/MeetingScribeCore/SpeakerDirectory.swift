@@ -102,6 +102,14 @@ public actor SpeakerDirectory {
         try persist()
     }
 
+    /// Permanently removes identity bindings for a meeting that has already
+    /// been deleted from the archive. Other meetings and remembered voices
+    /// remain untouched so a restored meeting can still retain its bindings.
+    public func removeAssociations(for meetingID: UUID) throws {
+        storage.links.removeAll { $0.meetingID == meetingID }
+        try persist()
+    }
+
     public func matchVoice(_ observation: VoiceObservation) -> VoiceCandidate? {
         guard let embedding = usableEmbedding(observation) else { return nil }
         var scores: [UUID: Float] = [:]

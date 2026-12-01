@@ -95,6 +95,31 @@ import MeetingScribeCore
     #expect(await directory.rememberedVoices().isEmpty)
 }
 
+@Test func permanentlyDeletedMeetingAssociationsArePurgedWithoutTouchingOtherMeetings() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let firstID = UUID()
+    let secondID = UUID()
+    let firstSpeaker = SpeakerIdentity(id: "speaker-first", name: "说话人 1")
+    let secondSpeaker = SpeakerIdentity(id: "speaker-second", name: "说话人 2")
+    var first = MeetingRecord(id: firstID, title: "已删除会议", mode: .inPerson)
+    first.utterances = [Utterance(text: "第一场", start: 0, end: 3, source: .microphone, speaker: firstSpeaker)]
+    var second = MeetingRecord(id: secondID, title: "保留会议", mode: .inPerson)
+    second.utterances = [Utterance(text: "第二场", start: 0, end: 3, source: .microphone, speaker: secondSpeaker)]
+    _ = try await directory.associate(first, utteranceID: first.utterances[0].id, contactID: contact.id, scope: .meetingSpeaker)
+    _ = try await directory.associate(second, utteranceID: second.utterances[0].id, contactID: contact.id, scope: .meetingSpeaker)
+
+    try await directory.removeAssociations(for: firstID)
+
+    #expect(await directory.resolve(first).utterances[0].speaker.name == "说话人 1")
+    #expect(await directory.resolve(second).utterances[0].speaker.name == "陈宇")
+    let reopened = try SpeakerDirectory(directory: root)
+    #expect(await reopened.resolve(first).utterances[0].speaker.name == "说话人 1")
+    #expect(await reopened.resolve(second).utterances[0].speaker.name == "陈宇")
+}
+
 @Test func aFailedDirectoryWriteDoesNotLeaveAnUnsavedContactInMemory() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

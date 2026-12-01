@@ -995,7 +995,9 @@ final class MeetingSession: ObservableObject {
         pendingUserWrites += 1
         defer { pendingUserWrites -= 1 }
         do {
-            try await archive?.permanentlyDeleteFromTrash(id)
+            guard let archive else { return }
+            try await archive.permanentlyDeleteFromTrash(id)
+            try await speakerDirectory?.removeAssociations(for: id)
             await loadDataManagement()
         } catch { issue = "彻底删除失败：\(error.localizedDescription)" }
     }
