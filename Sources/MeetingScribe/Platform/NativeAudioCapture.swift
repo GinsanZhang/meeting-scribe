@@ -103,6 +103,11 @@ final class NativeAudioCapture: NSObject, AudioCapturing, SCStreamDelegate {
         }
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw CaptureError.microphoneUnavailable }
+        // Ask Core Audio for its hardware/software echo canceller before the
+        // engine starts. Some input-only devices cannot enable voice processing;
+        // in that case recording remains available and the real-device check
+        // still reports that acoustic echo must be validated separately.
+        _ = try? input.setVoiceProcessingEnabled(true)
         let converter = NativePCMConverter()
         // AVAudioNodeTapBlock lacks @Sendable in this SDK. Explicitly prevent the
         // closure from inheriting MainActor: AVFAudio invokes it on its audio queue.

@@ -248,3 +248,7 @@
 | preparationReportsTheModelCheckpointBeforeAudioSourcesAreStarted | 准备状态只有统一的“准备模型和音源” | 在启动录音前可观察转录模型阶段，成功后进入音源阶段并最终就绪；取消/失败分别留有状态 |
 
 该增量后完整核心回归为 **140 项通过**；Release 及真实设备、回声、真实模型语义和完整原生验收仍不能由这些核心测试代替。
+
+## 原生回声抑制准备
+
+在 `NativeAudioCapture` 启动麦克风引擎前调用 Apple `setVoiceProcessingEnabled(true)`；输入设备不支持时降级为普通录音，不把编译或替身测试误称为声学回声通过。当前核心回归仍为 **140 项**，需在真实扬声器/耳机、录制中回放和不同系统输入设备上实测 A-04。
