@@ -293,7 +293,10 @@ struct ContentView: View {
                 HStack {
                     if session.isPreparing {
                         ProgressView().controlSize(.small)
-                        Text(session.status).font(.callout).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(session.status).font(.callout).foregroundStyle(.secondary)
+                            Text(session.preparationStageTitle).font(.caption2).foregroundStyle(.tertiary)
+                        }
                         Spacer()
                         Button("取消准备") { session.cancelPreparation() }.buttonStyle(.bordered)
                     } else {

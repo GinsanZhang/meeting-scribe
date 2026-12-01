@@ -12,6 +12,7 @@ struct EvidenceSelection: Identifiable {
     let utteranceIDs: [UUID]
     let knowledge: [KnowledgePassage]
     var sourceTexts: [UUID: String] = [:]
+    var focusText: String?
 }
 
 struct MinutesPane: View {
@@ -36,7 +37,7 @@ struct MinutesPane: View {
                                         if note.isConfirmed { Text("已确认").font(.caption2).foregroundStyle(.teal) }
                                         if note.needsReview { Text("原话已修正 · 需要复核").font(.caption2).foregroundStyle(.orange) }
                                         if note.isUserEdited { Text("已修订").font(.caption2).foregroundStyle(.secondary) }
-                                        Button("依据") { evidence = EvidenceSelection(utteranceIDs: note.utteranceIDs, knowledge: [], sourceTexts: note.sourceTexts ?? [:]) }
+                                        Button("依据") { evidence = EvidenceSelection(utteranceIDs: note.utteranceIDs, knowledge: [], sourceTexts: note.sourceTexts ?? [:], focusText: note.text) }
                                         Button("编辑") { editing = note }
                                         if note.proposedUpdate != nil {
                                             Button("有更新 · 查看对照") { editing = note }.foregroundStyle(.orange)
@@ -179,7 +180,18 @@ struct EvidenceSheet: View {
                                 Text(status == .removed ? "资料已移除，以下为当时引用的原文。" : status == .superseded ? "资料已更新，以下为当时引用的版本。" : "来源暂不可读取，以下为生成时保留的引用。")
                                     .font(.caption).foregroundStyle(.orange)
                             }
-                            Text(passage.text).textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.teal.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                            let excerpt = EvidenceExcerpt.make(source: passage.text, focus: selection.focusText)
+                            Text(excerpt.isExactMatch ? "支持原文 · 加粗部分为逐字匹配" : "完整原文 · 未找到逐字匹配")
+                                .font(.caption2).foregroundStyle(excerpt.isExactMatch ? .teal : .secondary)
+                            EvidenceTextView(source: passage.text, focus: selection.focusText)
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.teal.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                            if !excerpt.isExactMatch {
+                                Text("未找到逐字匹配，以上为完整原文，请核对秘书解读。")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     ForEach(selection.utteranceIDs, id: \.self) { id in
@@ -188,6 +200,15 @@ struct EvidenceSheet: View {
                             if evidence.status != .current {
                                 Text("转录已修订，以下保留当时的原话与语音范围。").font(.caption).foregroundStyle(.orange)
                             }
+                            let sourceText = selection.sourceTexts[id] ?? utterance.text
+                            let excerpt = EvidenceExcerpt.make(source: sourceText, focus: selection.focusText)
+                            Text(excerpt.isExactMatch ? "支持原话 · 加粗部分为逐字匹配" : "完整原话 · 未找到逐字匹配")
+                                .font(.caption2).foregroundStyle(excerpt.isExactMatch ? .teal : .secondary)
+                            EvidenceTextView(source: sourceText, focus: selection.focusText)
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.teal.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                             SpeechSnippetRow(session: session, utterance: utterance, meetingID: record.id, allowsAssociation: evidence.status == .current)
                         } else {
                             Text("这段原话暂不可读取，请返回会议核对记录。").font(.caption).foregroundStyle(.orange)
@@ -199,6 +220,24 @@ struct EvidenceSheet: View {
         }.padding(24).frame(width: 700, height: 570)
         .task {
             for passage in selection.knowledge { statuses[passage.id] = await session.resolveEvidence(passage.id)?.status ?? .missing }
+        }
+    }
+}
+
+private struct EvidenceTextView: View {
+    let source: String
+    let focus: String?
+
+    var body: some View {
+        let excerpt = EvidenceExcerpt.make(source: source, focus: focus)
+        Group {
+            if excerpt.isExactMatch {
+                Text(excerpt.prefix)
+                + Text(excerpt.match).bold()
+                + Text(excerpt.suffix)
+            } else {
+                Text(excerpt.match)
+            }
         }
     }
 }

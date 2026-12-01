@@ -172,6 +172,18 @@ public actor MeetingArchive {
         try FileManager.default.removeItem(at: folder)
     }
 
+    /// Permanently removes one already-trashed meeting and all of its archived assets.
+    /// The operation is intentionally scoped to the trash folder so an active or
+    /// restored meeting cannot be selected by mistake.
+    public func permanentlyDeleteFromTrash(_ id: UUID) throws {
+        let folder = directory.appendingPathComponent("trash").appendingPathComponent(id.uuidString)
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("record.json").path),
+              !FileManager.default.fileExists(atPath: recordURL(id).path) else {
+            throw WorkspaceError.invalidTransition
+        }
+        try FileManager.default.removeItem(at: folder)
+    }
+
     public func trashedMeetings() throws -> [MeetingRecord] {
         let root = directory.appendingPathComponent("trash")
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }

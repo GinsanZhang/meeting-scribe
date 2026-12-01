@@ -45,14 +45,35 @@ struct ArchiveActions: View {
 struct MeetingTrashSheet: View {
     @ObservedObject var session: MeetingSession
     @Environment(\.dismiss) private var dismiss
+    @State private var deletingID: UUID?
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack { Text("会议回收站").font(.title2.bold()); Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.cancelAction) }
             Text("恢复后，录音、转录、纪要和已保存的身份关联会回到会议记录。").font(.callout).foregroundStyle(.secondary)
             if session.trashedRecords.isEmpty { ContentUnavailableView("回收站是空的", systemImage: "trash") }
             List(session.trashedRecords) { record in
-                HStack { Text(record.title); Spacer(); Button("恢复") { Task { await session.restoreMeeting(record.id) } } }.padding(.vertical, 8)
+                HStack {
+                    Text(record.title)
+                    Spacer()
+                    Button("恢复") { Task { await session.restoreMeeting(record.id) } }
+                    Button("彻底删除", role: .destructive) { deletingID = record.id }
+                }.padding(.vertical, 8)
             }
-        }.padding(24).frame(width: 580, height: 420).task { await session.loadDataManagement() }
+        }
+        .padding(24).frame(width: 680, height: 420)
+        .task { await session.loadDataManagement() }
+        .confirmationDialog("彻底删除这场会议？", isPresented: Binding(
+            get: { deletingID != nil },
+            set: { if !$0 { deletingID = nil } }
+        )) {
+            Button("彻底删除", role: .destructive) {
+                guard let deletingID else { return }
+                Task { await session.permanentlyDeleteMeeting(deletingID) }
+                self.deletingID = nil
+            }
+            Button("取消", role: .cancel) { deletingID = nil }
+        } message: {
+            Text("录音、转录、纪要和身份关联将被永久删除，不能恢复；主动收录到知识库的资料不受影响。")
+        }
     }
 }

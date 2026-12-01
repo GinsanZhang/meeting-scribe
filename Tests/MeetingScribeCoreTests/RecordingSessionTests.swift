@@ -2,6 +2,44 @@ import Foundation
 import Testing
 import MeetingScribeCore
 
+@Test(.timeLimit(.minutes(1))) func preparationReportsTheModelCheckpointBeforeAudioSourcesAreStarted() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let recognizer = PreparationGateRecognizer()
+    let session = RecordingSession(title: "准备状态", mode: .online,
+        capture: FixtureCapture(packets: []), recognizer: recognizer,
+        archive: try MeetingArchive(directory: root))
+    let starting = Task { try await session.start() }
+    await recognizer.waitUntilPreparationBegins()
+    #expect(await session.preparationStage == .transcriptionModel)
+    #expect((await session.record).phase == .loading)
+    await recognizer.releasePreparation()
+    try await starting.value
+    #expect(await session.preparationStage == .ready)
+}
+
+private actor PreparationGateRecognizer: SpeechRecognizing {
+    private var started = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var release = false
+
+    func prepare() async throws {
+        started = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+        while !release { await Task.yield() }
+    }
+
+    func waitUntilPreparationBegins() async {
+        if started { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func releasePreparation() { release = true }
+
+    func recognize(_ samples: [Float]) async throws -> [RecognizedSpeech] { [] }
+}
+
 @Test func reopeningAMeetingKeepsTheRecordingSettingsUsedForThatSession() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

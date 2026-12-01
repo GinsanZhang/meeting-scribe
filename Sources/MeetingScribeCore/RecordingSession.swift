@@ -89,6 +89,17 @@ public enum RecordingSaveState: Equatable, Sendable {
     case unsaved, saving, saved, failed(String)
 }
 
+/// The externally visible preparation checkpoint shown before recording starts.
+public enum RecordingPreparationStage: String, Equatable, Sendable {
+    case idle
+    case transcriptionModel
+    case speakerModel
+    case audioSources
+    case ready
+    case failed
+    case cancelled
+}
+
 public actor RecordingSession {
     private struct Window: Sendable {
         let source: AudioSource
@@ -125,6 +136,7 @@ public actor RecordingSession {
     private var savingOperations = 0
     private var saveFailure: (revision: Int, message: String)?
     public private(set) var errorMessage: String?
+    public private(set) var preparationStage: RecordingPreparationStage = .idle
 
     public var saveState: RecordingSaveState {
         if savedRevision >= (workspace.record.revision ?? 0) { return .saved }
@@ -187,20 +199,28 @@ public actor RecordingSession {
         defer { isStarting = false }
         do {
             try workspace.beginPreparation()
+            preparationStage = .transcriptionModel
             publish()
             try await recognizer.prepare()
             let lookback = await recognizer.contextLookback
             lookbackFrames = lookback.isFinite ? Int(min(24, max(0, lookback)) * 16_000) : 0
-            if workspace.record.mode == .inPerson { try await speakerAnalyzer?.prepare() }
+            if workspace.record.mode == .inPerson {
+                preparationStage = .speakerModel
+                publish()
+                try await speakerAnalyzer?.prepare()
+            }
             try Task.checkCancellation()
             guard !cancelled else { throw CancellationError() }
             try await persistCurrent()
             guard !cancelled else { throw CancellationError() }
+            preparationStage = .audioSources
+            publish()
             let events = await capture.sourceEvents()
             let stream = try await capture.start(mode: workspace.record.mode)
             let origin = await capture.recordingOrigin() ?? Date()
             if cancelled { throw CancellationError() }
             try workspace.start(at: origin)
+            preparationStage = .ready
             try await persistCurrent()
             publish()
             sourceEventTask = Task {
@@ -217,8 +237,10 @@ public actor RecordingSession {
         } catch {
             await capture.stop()
             if cancelled || error is CancellationError {
+                preparationStage = .cancelled
                 try? workspace.cancel(at: Date())
             } else {
+                preparationStage = .failed
                 errorMessage = error.localizedDescription
                 workspace.fail(error.localizedDescription, at: Date())
             }
@@ -233,6 +255,7 @@ public actor RecordingSession {
     public func cancel() async {
         if task != nil { _ = await stop(); return }
         cancelled = true
+        preparationStage = .cancelled
         try? workspace.cancel(at: Date())
         publish(finish: true)
         finishMeters()

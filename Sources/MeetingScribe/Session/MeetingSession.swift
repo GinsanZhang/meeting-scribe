@@ -22,6 +22,7 @@ final class MeetingSession: ObservableObject {
     @Published private(set) var summary = ""
     @Published private(set) var isSummarizing = false
     @Published private(set) var status = "就绪"
+    @Published private(set) var preparationStage: RecordingPreparationStage = .idle
     @Published private(set) var issue: String?
     @Published private(set) var isStarting = false
     @Published private(set) var recordingSaveState: RecordingSaveState = .unsaved
@@ -93,6 +94,7 @@ final class MeetingSession: ObservableObject {
     private var referenceAnalyzer: SpeakerKitDiarizer?
     private var checkedVoices: Set<UUID> = []
     private var startTask: Task<Void, Never>?
+    private var preparationStageTask: Task<Void, Never>?
     private var observation: Task<Void, Never>?
     private var meterObservation: Task<Void, Never>?
     private var audioTest: Task<Void, Never>?
@@ -127,6 +129,18 @@ final class MeetingSession: ObservableObject {
         return !failedAssistantIDs.isEmpty
     }
     var canStart: Bool { archive != nil && !isPreparing && !isRecording && !isTestingAudio && !hasUnsavedChanges && !isPreparingToQuit }
+
+    var preparationStageTitle: String {
+        switch preparationStage {
+        case .idle: "等待开始"
+        case .transcriptionModel: "准备本地转录模型"
+        case .speakerModel: "准备说话人识别"
+        case .audioSources: "检查录音权限与音源"
+        case .ready: "音源已就绪"
+        case .failed: "准备失败"
+        case .cancelled: "已取消准备"
+        }
+    }
 
     init(storageDirectory: URL? = nil) {
         do {
@@ -173,6 +187,7 @@ final class MeetingSession: ObservableObject {
         meterObservation?.cancel()
         inputLevels = [:]
         summaryTask?.cancel()
+        preparationStageTask?.cancel()
         segments = []
         summary = ""
         assistantState = AssistantState()
@@ -182,6 +197,7 @@ final class MeetingSession: ObservableObject {
         checkedVoices = []
         issue = nil
         recordingSaveState = .unsaved
+        preparationStage = .idle
         isStarting = true
         isSummarizing = false
         let model = UserDefaults.standard.string(forKey: SettingsKey.whisperModel) ?? "openai_whisper-base"
@@ -213,6 +229,16 @@ final class MeetingSession: ObservableObject {
                 assistantModel: assistantModel)
         )
         recording = session
+        preparationStageTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let stage = await session.preparationStage
+                guard let self, self.recording === session else { return }
+                self.preparationStage = stage
+                if self.record?.phase == .loading { self.status = self.preparationStageTitle }
+                if [.ready, .failed, .cancelled].contains(stage) { return }
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
+        }
         let scope = KnowledgeScope(documentIDs: selectedDocumentIDs, projectIDs: selectedKnowledgeProjectIDs)
         let preferences = currentAssistantPreferences
         startTask = Task { [weak self] in
@@ -241,14 +267,21 @@ final class MeetingSession: ObservableObject {
             do { try await session.start() }
             catch is CancellationError {}
             catch { if self?.recording === session { self?.issue = error.localizedDescription } }
-            if self?.recording === session { self?.isStarting = false }
+            let finalStage = await session.preparationStage
+            if self?.recording === session {
+                self?.preparationStage = finalStage
+                self?.isStarting = false
+                self?.preparationStageTask?.cancel()
+            }
         }
     }
 
     func cancelPreparation() {
         let session = recording
         startTask?.cancel()
+        preparationStageTask?.cancel()
         isStarting = false
+        preparationStage = .cancelled
         Task { await session?.cancel() }
     }
 
@@ -421,7 +454,7 @@ final class MeetingSession: ObservableObject {
         }
         switch record.phase {
         case .preparing: status = "就绪"
-        case .loading: status = "正在准备模型和音源…"
+        case .loading: status = preparationStageTitle
         case .recording: status = hasSaveFailure ? "正在记录 · 有内容待保存" : "正在记录 · 音频保存在本机"
         case .finishing: status = "正在处理最后的发言…"
         case .review: status = recordingSaveState == .saved ? "已停止 · \(segments.count) 段发言已保存" : "已停止 · 有内容尚未保存"
@@ -956,6 +989,15 @@ final class MeetingSession: ObservableObject {
             await refreshHistory()
             await loadDataManagement()
         } catch { issue = "恢复失败：\(error.localizedDescription)" }
+    }
+
+    func permanentlyDeleteMeeting(_ id: UUID) async {
+        pendingUserWrites += 1
+        defer { pendingUserWrites -= 1 }
+        do {
+            try await archive?.permanentlyDeleteFromTrash(id)
+            await loadDataManagement()
+        } catch { issue = "彻底删除失败：\(error.localizedDescription)" }
     }
 
     func removeMeetingAudio(_ id: UUID) async {

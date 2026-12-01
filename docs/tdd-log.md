@@ -237,3 +237,14 @@
 新增行为测试通过；本次单项运行同时完成 Release 目标的增量编译。该快照只记录服务名和模型名，不记录云端密钥、设备标识或原始音频。
 
 随后新增 `anAnswerThatAddressesADifferentAmountQuestionCannotBeShownAsReady`：当模型对费用/金额问题返回日期等无关的 ready 文本时，安全护栏降为依据不足并提示补充报价或计费条款；`conflictingEvidenceWithoutAnExplicitPriorityCannotSelectOneVersion`：冲突资料没有优先级时，不允许把某一版本写成应执行版本；`anOlderMeetingWithoutAssistantSettingsStillOpens`：新增设置字段不阻断旧会议归档。完整回归为 136 项通过。
+
+## 继续补齐 P1 归档、依据与准备状态
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| permanentlyDeletingATrashedMeetingRemovesItsAssetsAndLeavesOtherMeetingsUntouched | 回收站只有可恢复删除，缺少永久删除接口 | 永久删除仅作用于已移入回收站的目录，删除其录音、辅助状态和记录，不影响其他会议；回收站提供二次确认 |
+| anEvidenceExcerptHighlightsTheExactSupportingClauseWithContext | 依据面板只显示整段资料，无法区分支持片段 | 逐字匹配时突出支持片段；无法逐字匹配时保留完整原文并明确提示核对，不把解读伪装成引用 |
+| anEvidenceExcerptFallsBackToTheFullSourceWhenThereIsNoVerbatimMatch | 无逐字匹配时缺少安全回退规则 | 完整原文可见，`isExactMatch` 为 false |
+| preparationReportsTheModelCheckpointBeforeAudioSourcesAreStarted | 准备状态只有统一的“准备模型和音源” | 在启动录音前可观察转录模型阶段，成功后进入音源阶段并最终就绪；取消/失败分别留有状态 |
+
+该增量后完整核心回归为 **140 项通过**；Release 及真实设备、回声、真实模型语义和完整原生验收仍不能由这些核心测试代替。

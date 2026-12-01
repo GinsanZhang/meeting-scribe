@@ -49,7 +49,7 @@ struct AssistantFeed: View {
                             Text(card.text).font(.callout).lineSpacing(4).textSelection(.enabled)
                             if let note = card.contextNote { Text("本轮参考范围已缩小").font(.caption).foregroundStyle(.secondary).help(note).accessibilityLabel(note) }
                             HStack {
-                                Button("依据") { evidence = EvidenceSelection(utteranceIDs: card.utteranceIDs, knowledge: card.knowledge, sourceTexts: card.sourceTexts ?? [:]) }
+                                Button("依据") { evidence = EvidenceSelection(utteranceIDs: card.utteranceIDs, knowledge: card.knowledge, sourceTexts: card.sourceTexts ?? [:], focusText: card.text) }
                                 Button("复制") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(card.text, forType: .string) }
                                 Spacer()
                                 if card.kind == .followUp {
@@ -71,7 +71,7 @@ struct AssistantFeed: View {
                             Text(answer.status == .ready ? "有据可查" : answer.status == .insufficientEvidence ? "依据不足" : answer.status == .cancelled ? "已取消" : answer.status == .failed ? "请求失败" : answer.status == .stale ? "会议原话或参考资料已变化，请重新提问" : "准备中")
                                 .font(.caption2).foregroundStyle(.secondary)
                             HStack {
-                                Button("依据") { evidence = EvidenceSelection(utteranceIDs: answer.utteranceIDs, knowledge: answer.knowledge, sourceTexts: answer.sourceTexts ?? [:]) }
+                                Button("依据") { evidence = EvidenceSelection(utteranceIDs: answer.utteranceIDs, knowledge: answer.knowledge, sourceTexts: answer.sourceTexts ?? [:], focusText: answer.text) }
                                 Spacer()
                                 Button("重新提问") { session.ask(answer.question) }
                             }.font(.caption).buttonStyle(.link)

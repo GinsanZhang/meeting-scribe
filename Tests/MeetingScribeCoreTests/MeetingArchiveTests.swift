@@ -243,6 +243,33 @@ import MeetingScribeCore
     #expect(try await archive.load(second.id).title == "保留")
 }
 
+@Test func permanentlyDeletingATrashedMeetingRemovesItsAssetsAndLeavesOtherMeetingsUntouched() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    var deleted = MeetingRecord(title: "彻底删除", mode: .online)
+    deleted.phase = .review
+    let retained = MeetingRecord(title: "仍然保留", mode: .online)
+    try await archive.save(deleted)
+    try await archive.save(retained)
+    try await archive.saveAssistant(AssistantState(), for: deleted.id)
+    try await archive.appendAudio([Float](repeating: 0.3, count: 16_000), source: .microphone, at: 0, to: deleted.id)
+    try await archive.moveToTrash(deleted.id)
+
+    try await archive.permanentlyDeleteFromTrash(deleted.id)
+
+    #expect(try await archive.trashedMeetings().isEmpty)
+    #expect(try await archive.list().records.map(\.id) == [retained.id])
+    do {
+        _ = try await archive.load(deleted.id)
+        Issue.record("彻底删除后仍能读取会议")
+    } catch {
+        // Expected: the record and its assets were removed from the archive.
+    }
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("trash/\(deleted.id.uuidString)").path))
+    #expect(try await archive.load(retained.id).title == "仍然保留")
+}
+
 @Test func historySearchFindsSpokenContentWithinTheChosenDates() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
