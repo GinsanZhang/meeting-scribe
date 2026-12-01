@@ -143,3 +143,9 @@ Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次
 - `AssistanceProposal.priority` 原先只参与“降低打扰”过滤，生成后的卡片没有保存该字段，重开会议或 UI 展示时无法区分重要分歧。
 - `AssistanceCard` 现在兼容旧归档并持久化 `normal/important`；问题与建议面板将重要卡片排在普通卡片前，并显示“重要”标识。
 - `importantAssistanceKeepsPriorityForPresentationAndPersistence` 覆盖生成、JSON 重开；改动后完整核心回归为 **150/150**，Release 构建通过。
+
+## 实时纪要更新时间提示
+
+- `AssistantState.updatedAt` 已在自动整理完成时持久化；当前会议的“实时纪要”标题在非整理状态显示最近更新时间，并提供完整的辅助功能名称。
+- 整理进行中仍显示“正在整理”，不会提前显示完成；减少动态效果时更新时间保持为静态文字。
+- 本轮通过 **150/150** 核心回归及 Release 构建；真实延迟和完整 A-05 语义验收仍待真实会议验证。

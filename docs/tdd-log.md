@@ -316,3 +316,7 @@
 | importantAssistanceKeepsPriorityForPresentationAndPersistence | 模型返回的 `priority=important` 只用于过滤，卡片状态没有该字段，保存/重开后丢失 | `AssistanceCard` 保存优先级并兼容旧归档；重要卡片可在 UI 中排序和标识，JSON 重开仍保持重要状态 |
 
 本轮先以状态持久化测试锁定红灯，再补模型字段、旧数据解码兼容和面板呈现；完整核心回归增至 **150 项通过**。
+
+## 实时纪要更新时间提示
+
+`AssistantState.updatedAt` 原本会保存，但实时纪要标题只显示“正在整理”，整理完成后用户无法知道最近更新时间。界面现在在非整理状态显示本地化的“更新于 HH:mm”并提供完整辅助功能名称；减少动态效果时仍保留该静态信息。既有 `updatedAt` 持久化测试和 **150 项**核心回归保持通过，Release 构建通过。

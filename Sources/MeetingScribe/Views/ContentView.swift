@@ -201,6 +201,11 @@ struct ContentView: View {
                         if session.isSummarizing {
                             ProgressView().controlSize(.small)
                             Text("正在整理").font(.caption).foregroundStyle(.secondary)
+                        } else if let updatedAt = session.assistantState.updatedAt {
+                            Label("更新于 \(updatedAt.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("实时纪要最近更新于 \(updatedAt.formatted(date: .omitted, time: .shortened))")
                         }
                         Spacer()
                         Button("重新整理") { session.generateSummary() }
