@@ -51,7 +51,7 @@ Both scenarios feed the same personal assistant experience. In-person meetings n
 
 ## Architecture
 
-The current scaffold implements capture, transcription, speaker labeling, and summaries:
+The current Stage 1 implementation combines capture, transcription, speaker identity, a persistent local archive, and a private meeting assistant:
 
 ```
 Mic ─────────────┐
@@ -75,10 +75,10 @@ System audio ────┘
 - **Transcription**: WhisperKit, using on-device Whisper through Core ML. Audio is converted to 16 kHz mono before windowing.
 - **Diarization**: SpeakerKit on individual chunks, with speaker labels aligned to transcript segments by timestamp. Cross-chunk speaker consistency and streaming diarization need further work.
 - **Summaries**: local-first via Ollama; cloud via OpenRouter or SiliconFlow when the user wants a bigger model. API keys live in Keychain / Settings UI only.
-- **Storage today**: transcript segments and summaries are held in memory. Meeting history, audio-file storage, and knowledge-base storage are not implemented.
+- **Storage**: meeting records, transcript revisions, audio tracks, assistant state, speaker links, remembered voice references, and imported knowledge are persisted locally. Audio cleanup is opt-in and scoped to archived recordings.
 - **Privacy today**: transcription and diarization run locally after model downloads. Choosing a cloud summarizer sends the transcript text to that provider. API keys are stored in macOS Keychain.
 
-The planned Stage 1 assistant extends this pipeline:
+The Stage 1 assistant extends this pipeline:
 
 ```
 Live transcript ──► Meeting context ──────────┐
@@ -90,7 +90,7 @@ Your question / selected meeting question ─┘         ▼
                                              + supporting sources
 ```
 
-Meeting context management, autonomous live summaries and suggestions, knowledge-base ingestion and retrieval, source citations, and the question-and-answer UI are planned capabilities, not part of the current scaffold. Knowledge-base formats and connectors, retrieval technology, and the timing and frequency of proactive suggestions need implementation design. The visual prototypes propose an initial interaction flow.
+Meeting context management, autonomous live summaries and suggestions, knowledge-base ingestion and retrieval, source citations, and the question-and-answer UI are implemented for the current Stage 1 scope. The app supports local PDF/Markdown/TXT import, explicit per-meeting knowledge scope, evidence inspection, playable speech evidence, revision protection, and local archive/recovery. Real-device audio quality, end-to-end latency, broad model quality, and the complete A01–A22 acceptance pass remain validation work rather than claims made by the automated suite.
 
 Stage 2 will extend the same context and answer-generation foundation with meeting participation and voice output. The connection mechanism and speaking behavior are not yet specified or implemented.
 
@@ -98,7 +98,7 @@ Stage 2 will extend the same context and answer-generation foundation with meeti
 
 ### Stage 1 — Private advice (current focus)
 
-1. **Reliable meeting foundation**: compile and validate the scaffold, stabilize capture start/stop and timing, preserve both online audio sources, and make speaker alignment reliable.
+1. **Reliable meeting foundation**: stabilize capture start/stop and timing, preserve both online audio sources, and keep speaker alignment and recovery evidence reliable.
 2. **Private live assistant**: autonomously update meeting notes, recognize questions, prepare suggested responses and follow-up questions, support manual Q&A, and link answers back to relevant transcript passages and playable utterance audio.
 3. **Knowledge-base grounding**: ingest selected reference material, retrieve it alongside meeting context, and provide source-backed answers with clear handling of missing or conflicting information.
 4. **Continuity across meetings**: save and retrieve meeting records, decisions, action items, and unresolved questions so later meetings can use that context.
@@ -113,13 +113,13 @@ These are two product stages, not released versions. Development is currently fo
 
 ## Status
 
-Initial recording/transcription scaffold landed (2026-11-19): SwiftPM package, macOS 14+, Swift 6. Development is focused on the Stage 1 private advisor; live Q&A and knowledge-base integration have not been implemented. Stage 2 direct meeting participation is future work.
+Stage 1 private-advisor implementation is active (2026-12-01): SwiftPM package, macOS 14+, Swift 6, with 148 core behavior tests passing and a signed Release app build. The current product records locally, transcribes, shows playable speech snippets, updates minutes autonomously, prepares private answers and suggestions, grounds them in selected knowledge, and preserves recoverable meeting history. Stage 2 direct meeting participation remains future work.
 
 - **Capture**: mic via AVAudioEngine, system audio via ScreenCaptureKit (audio-only stream), both converted to 16 kHz mono
 - **Transcription**: WhisperKit (on-device Whisper, Core ML) on 6 s windows with 1 s overlap
 - **Diarization**: SpeakerKit (Pyannote backend) on the same chunks for in-person meetings, aligned onto the transcript by time overlap; online meetings use the mic-vs-system channel split
 - **Summary**: local Ollama, or OpenRouter / SiliconFlow via OpenAI-compatible chat completions; keys in the Keychain
-- **UI**: SwiftUI — record/stop, live transcript with speaker chips, summary pane, settings (provider, models, keys, expected speaker count)
+- **UI**: SwiftUI — meeting setup, live minutes, private question/suggestion feed, playable transcript rows with waveforms, speaker association and voiceprint management, knowledge scope, evidence review, revision-protected editing, archive/recovery, export, and settings (provider, models, keys, retention, expected speaker count)
 
 ### Build
 
@@ -131,7 +131,7 @@ Select the MeetingScribe scheme and run. First run downloads the Whisper model (
 
 For command-line development, use `sh scripts/swift.sh build`. To create a signed local application bundle with the microphone usage description, run `sh scripts/build-app.sh`, then open `build/Meeting Scribe.app`. These scripts keep package and compiler caches in writable locations; `Package.resolved` records the dependency versions.
 
-The scaffold now compiles on macOS with Swift 6.3.3 after correcting the initial API call sites. Recording, model inference, permissions, and the new product requirements still need behavioral and runtime validation. See the [development status](docs/development-status.md) and [proposed TDD boundaries](docs/testing-strategy.md).
+The app compiles on macOS with Swift 6.3.3 and has a signed Release build. Core behavior is covered by the current automated suite; real-device recording, permissions, model quality, latency, and full acceptance remain explicitly tracked validation work. See the [development status](docs/development-status.md), [requirements](docs/requirements.md), and [TDD boundaries](docs/testing-strategy.md).
 
 ## Product and interaction designs
 
@@ -139,7 +139,7 @@ The [product requirements](docs/requirements.md) define the Stage 1 scope, featu
 
 Confirmed defaults: support both meeting modes; begin with local knowledge-file import while identifying the user's existing sources; record and transcribe locally with a choice of local or cloud assistance; provide moderately proactive suggestions; ship manual speaker association before cross-meeting recognition; retain recordings locally unless the user deletes them or enables a retention period. The requirements document records the remaining usage information and engineering details separately.
 
-See the [design gallery](design/README.md) for the latest product concept, mascot motion keyframes, and six key interaction screens: meeting setup, voiceprint association, knowledge-base selection, source inspection, live minutes editing, and post-meeting archiving. The [interaction flow notes](design/interaction-flows.md) describe transitions and edge states. These are static design targets, not implemented features.
+See the [design gallery](design/README.md) for the latest product concept, mascot motion keyframes, and six key interaction screens: meeting setup, voiceprint association, knowledge-base selection, source inspection, live minutes editing, and post-meeting archiving. The [interaction flow notes](design/interaction-flows.md) describe transitions and edge states. The images are static visual references; the corresponding Stage 1 flows are implemented in the native app, subject to the validation boundaries in [development status](docs/development-status.md).
 
 ## License
 
