@@ -6,6 +6,7 @@ import MeetingScribeCore
 struct SettingsView: View {
     @ObservedObject var session: MeetingSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKey.summaryProvider) private var providerRaw = SummaryProvider.ollama.rawValue
     @AppStorage(SettingsKey.ollamaModel) private var ollamaModel = SummaryProvider.ollama.defaultModel
     @AppStorage(SettingsKey.openRouterModel) private var openRouterModel = SummaryProvider.openRouter.defaultModel
@@ -85,6 +86,16 @@ struct SettingsView: View {
                 }
                 Text("打开应用或修改规则时检查，仅清理已到期的已归档录音及回听缓存；不会清理进行中的会议、纪要或知识资料。开启后，到期录音将不可恢复。")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("界面动效") {
+                Label(
+                    reduceMotion ? "已减少动态效果" : "使用完整动态效果",
+                    systemImage: reduceMotion ? "circle.lefthalf.filled" : "sparkles"
+                )
+                .accessibilityValue(reduceMotion ? "遵循系统设置，已减少动态效果" : "遵循系统设置，使用完整动态效果")
+                Text("小秘书、波形进度和转录自动跟随会遵循 macOS 的“减少动态效果”设置。关闭动画后，状态仍会通过文字和按钮反馈。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("记住的声纹") {
                 if session.rememberedVoices.isEmpty { Text("尚未记住声纹。可从发言的说话人标签中选择记住。").font(.caption).foregroundStyle(.secondary) }
