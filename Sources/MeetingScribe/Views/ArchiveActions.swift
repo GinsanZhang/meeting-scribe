@@ -52,12 +52,18 @@ struct MeetingTrashSheet: View {
             Text("恢复后，录音、转录、纪要和已保存的身份关联会回到会议记录。").font(.callout).foregroundStyle(.secondary)
             if session.trashedRecords.isEmpty { ContentUnavailableView("回收站是空的", systemImage: "trash") }
             List(session.trashedRecords) { record in
-                HStack {
+                HStack(spacing: 10) {
                     Text(record.title)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button("恢复") { Task { await session.restoreMeeting(record.id) } }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("恢复会议：\(record.title)")
                     Button("彻底删除", role: .destructive) { deletingID = record.id }
-                }.padding(.vertical, 8)
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("彻底删除会议：\(record.title)")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
             }
         }
         .padding(24).frame(width: 680, height: 420)
