@@ -273,3 +273,14 @@
 | aMissingTranscriptionModelProducesAnActionableSavedFailure | WhisperKit 的 `Model not found` 与取消尾部原样写入失败记录，用户无法判断如何恢复 | 失败记录、准备状态和当前提示统一为中文可操作说明；旧记录在界面展示时也转换为同一说明，保留可重试路径 |
 
 完整核心回归增至 **143 项**。本轮 Release 构建与签名通过；真实模型文件存在性、实际设备权限和录音仍需原生环境复测。
+
+## 助手输出安全护栏与限定真实模型复测（144–147）
+
+| 测试名 | 红灯 | 绿灯 |
+|---|---|---|
+| `assistantResponseSchemaCapsGeneratedTextWithoutChangingReferenceBoundaries` | 结构化输出只限制字段类型，模型可用重复文本耗尽响应并破坏后续解析 | 为纪要、问题、建议、回答和引用原话设置长度上限；引用标识边界保持不变 |
+| `anAutomaticKnowledgeQuestionWithAnUnverifiedConclusionCannotBeShownReady` | 自动问题引用资料但把未核对结论直接标为 ready | 结论缺少前提或证据时降为依据不足，并保留候选解读 |
+| `conflictingKnowledgeSourcesExplicitlyMissingPriorityCannotSelectOneVersion` | 冲突资料同时提到优先级但明确“未注明优先级”时仍选择执行版本 | 明确缺少优先级时不选定版本，要求补充确认 |
+| `anUnresolvedGroundedAnswerCarriesKnownTimelineFactsAndIsNotShownReady` | 手动回答遗漏已知日期或把未确认前提写成确定答案 | 回答降为依据不足，并携带可核对的时间线原话 |
+
+本轮核心回归为 **147 项通过**。使用隔离端口 `127.0.0.1:19144` 的真实 `qwen2.5:7b` 对固定合成会议与 TXT 资料执行限定检查，自动待办/日期、资料不足降级、时间线事实、费用证据缺失和冲突优先级护栏均通过；结果目录为 `/private/tmp/meeting-scribe-assistant-check/7D135DFC-F65F-468B-A0DC-A9885B49141E`。该检查不读取正式会议、不启用麦克风，且脚本明确保留人工复核要求，不能替代完整语义、延迟、真实音频或 A01–A22 验收。

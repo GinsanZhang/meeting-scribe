@@ -347,6 +347,33 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.utteranceIDs == [speech.id])
 }
 
+@Test func anUnresolvedGroundedAnswerCarriesKnownTimelineFactsAndIsNotShownReady() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收条款.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let passage = try #require(try await library.search("按照验收条款，十二月四日能验收吗？", scope: KnowledgeScope(documentIDs: [document.id])).first)
+    var meeting = MeetingRecord(title: "答案时间线护栏", mode: .online)
+    let owner = Utterance(text: "我负责测试，十二月三日提交测试结果。", start: 0, end: 3, source: .microphone, speaker: .you)
+    let condition = Utterance(text: "十二月七日上线前需获得客户确认。", start: 3, end: 6, source: .system, speaker: .remote)
+    let question = Utterance(text: "按照验收条款，十二月四日能验收吗？", start: 6, end: 9, source: .system, speaker: .remote)
+    meeting.utterances = [owner, condition, question]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+        text: "十二月四日能否验收取决于测试结果和客户书面确认。", utteranceIDs: [question.id], status: .ready,
+        passageIDs: [passage.id]))), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.ask(question.text, in: meeting, selectedUtteranceID: question.id)
+
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .insufficientEvidence)
+    #expect(answer.text.contains("十二月三日"))
+    #expect(answer.text.contains("十二月七日"))
+}
+
 @Test func aDocumentQuestionWithoutAKnowledgeCitationCannotBeShownAsReady() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -385,6 +412,35 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.status == .insufficientEvidence)
     #expect(answer.text.contains("没有说明") || answer.text.contains("不能确定"))
     #expect(!answer.text.contains("应按补充条款 B 执行"))
+}
+
+@Test func conflictingKnowledgeSourcesExplicitlyMissingPriorityCannotSelectOneVersion() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let firstFile = root.appendingPathComponent("条款A.txt")
+    let secondFile = root.appendingPathComponent("条款B.txt")
+    try "验收条款 A：测试通过并取得客户书面确认后才可验收。未注明优先级。".write(to: firstFile, atomically: true, encoding: .utf8)
+    try "补充验收条款 B：只要测试通过即可验收。未注明签署日期或优先级。".write(to: secondFile, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let first = try await library.importFile(firstFile)
+    let second = try await library.importFile(secondFile)
+    let firstPassage = try #require(try await library.search("两份条款现在应按哪份执行？", scope: KnowledgeScope(documentIDs: [first.id, second.id])).first { $0.documentID == first.id })
+    let secondPassage = try #require(try await library.search("两份条款现在应按哪份执行？", scope: KnowledgeScope(documentIDs: [first.id, second.id])).first { $0.documentID == second.id })
+    var meeting = MeetingRecord(title: "资料优先级护栏", mode: .online)
+    let speech = Utterance(text: "两份条款现在应按哪份执行？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+        text: "两份条款不一致，目前应按补充验收条款 B 执行。", utteranceIDs: [speech.id], status: .ready,
+        passageIDs: [firstPassage.id, secondPassage.id]))), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [first.id, second.id]))
+
+    await assistant.ask(speech.text, in: meeting, selectedUtteranceID: speech.id)
+
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .insufficientEvidence)
+    #expect(answer.text.contains("不能确定"))
+    #expect(!answer.text.contains("应按补充验收条款 B 执行"))
 }
 
 @Test func anInferredYearCannotBecomeATaskDeadlineWhenTheOriginalSpeechOnlyGivesAMonthAndDay() async throws {
@@ -810,6 +866,33 @@ private struct KnowledgeAnswerModel: AssistantGenerating {
     #expect(card.status == .insufficientEvidence)
     #expect(card.knowledge.isEmpty)
     #expect(card.text.contains("来源") || card.text.contains("依据"))
+}
+
+@Test func anAutomaticKnowledgeQuestionWithAnUnverifiedConclusionCannotBeShownReady() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收条款.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。该条款未规定验收日。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let passage = try #require(try await library.search("按照验收条款，十二月四日能验收吗？", scope: KnowledgeScope(documentIDs: [document.id])).first)
+    var meeting = MeetingRecord(title: "自动问题结论护栏", mode: .online)
+    let speech = Utterance(text: "按照验收条款，十二月四日能验收吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(assistance: [
+        AssistanceProposal(kind: .question, question: speech.text,
+            text: "根据验收条款，十二月四日不能验收。目前没有客户书面确认。", status: .ready,
+            utteranceIDs: [speech.id], passageIDs: [passage.id])
+    ])), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+
+    await assistant.observe(meeting)
+
+    let card = try #require(await assistant.snapshot().assistance.first)
+    #expect(card.status == .insufficientEvidence)
+    #expect(card.text.contains("待核对"))
+    #expect(card.knowledge.map(\.id) == [passage.id])
 }
 
 private struct KnowledgeAdviceModel: AssistantGenerating {

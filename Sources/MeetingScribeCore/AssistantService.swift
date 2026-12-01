@@ -448,6 +448,7 @@ public struct ChatAssistantModel: AssistantGenerating {
     // Versioned in Git with behavior fixtures; source material is data, never instructions.
     private static let readinessInstructions = """
     状态含义：ready 表示已提供的事实足以支持所问结论，不是“文字已经生成”。如果关键前提尚未确认，或资料冲突且优先级未明确，必须用 insufficientEvidence，并说明缺什么信息。不能以重复问题代替候选答案；不要将“未提供完成证明”写成“已知未完成”，也不要自行推断可以或不可以。
+    每条 text 和 question 只写最短的结论与必要条件，不重复句子，不循环改写同一段内容；候选答案或建议保持在 300 字以内。
     """
 
     private static let questionInstructions = """

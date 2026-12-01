@@ -30,6 +30,27 @@ import MeetingScribeCore
     #expect(await assistant.snapshot().assistance.count == 1_500)
 }
 
+@Test func assistantResponseSchemaCapsGeneratedTextWithoutChangingReferenceBoundaries() async throws {
+    var meeting = MeetingRecord(title: "结构化文本长度", mode: .online)
+    meeting.utterances = [Utterance(text: "按照条款，周五能验收吗？", start: 0, end: 1, source: .system, speaker: .remote)]
+    let content = String(decoding: try JSONEncoder().encode(AssistantOutput()), as: UTF8.self)
+    let data = try JSONSerialization.data(withJSONObject: ["message": ["role": "assistant", "content": content]])
+    let transport = FixtureAssistantHTTP(data: data)
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .ollama(URL(string: "http://localhost:11434/api/chat")!), model: "fixture"), transport: transport)
+    let assistant = MeetingAssistant(model: model)
+    await assistant.observe(meeting)
+    let request = try #require(await transport.request?.httpBody)
+    let body = try JSONSerialization.jsonObject(with: request) as! [String: Any]
+    let format = body["format"] as! [String: Any]
+    let properties = format["properties"] as! [String: Any]
+    let assistance = properties["assistance"] as! [String: Any]
+    let assistanceText = (((assistance["items"] as! [String: Any])["properties"] as! [String: Any])["text"] as! [String: Any])
+    #expect(assistanceText["maxLength"] as? Int == 900)
+    let answer = properties["answer"] as! [String: Any]
+    let answerText = (answer["properties"] as! [String: Any])["text"] as! [String: Any]
+    #expect(answerText["maxLength"] as? Int == 1_200)
+}
+
 @Test func aFocusedQuestionKeepsRelevantConfirmedNotesWithinBudgetAndDisclosesTheReducedContext() async throws {
     var meeting = MeetingRecord(title: "长会纪要中的定向提问", mode: .online)
     for index in 0..<40 {

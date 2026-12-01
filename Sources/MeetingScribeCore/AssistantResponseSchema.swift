@@ -4,13 +4,14 @@ import Foundation
 indirect enum AssistantResponseSchema: Encodable {
     case object([String: AssistantResponseSchema])
     case array(AssistantResponseSchema, maximum: Int? = nil)
-    case string([String]? = nil)
+    case string([String]? = nil, maximumLength: Int? = nil)
     case nullable(AssistantResponseSchema)
     case null
 
     private enum CodingKeys: String, CodingKey {
         case type, properties, required, additionalProperties, items, maxItems, anyOf
         case values = "enum"
+        case maximumLength = "maxLength"
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -25,9 +26,10 @@ indirect enum AssistantResponseSchema: Encodable {
             try container.encode("array", forKey: .type)
             try container.encode(items, forKey: .items)
             try container.encodeIfPresent(maximum, forKey: .maxItems)
-        case .string(let values):
+        case .string(let values, let maximumLength):
             try container.encode("string", forKey: .type)
             try container.encodeIfPresent(values, forKey: .values)
+            try container.encodeIfPresent(maximumLength, forKey: .maximumLength)
         case .nullable(let schema):
             try container.encode([schema, .null], forKey: .anyOf)
         case .null:
@@ -49,17 +51,17 @@ indirect enum AssistantResponseSchema: Encodable {
         }
         let note: Self = .object([
             "id": optionalID(context.notes.map(\.id)), "kind": .string(["topic", "decision", "action", "openQuestion"]),
-            "text": .string(), "utteranceIDs": referenceArray(speechIDs),
+            "text": .string(maximumLength: 600), "utteranceIDs": referenceArray(speechIDs),
             "ownerUtteranceID": optionalID(context.meeting.utterances.map(\.id)),
-            "due": .nullable(.object(["quote": .string(), "utteranceID": .string(speechIDs.isEmpty ? nil : speechIDs.sorted())]))
+            "due": .nullable(.object(["quote": .string(maximumLength: 120), "utteranceID": .string(speechIDs.isEmpty ? nil : speechIDs.sorted())]))
         ])
         let assistance: Self = .object([
             "id": optionalID(context.assistance.map(\.id)), "kind": .string(["question", "reminder", "followUp"]),
-            "question": .string(), "text": .string(), "status": .string(["ready", "insufficientEvidence", "resolved", "stale"]),
+            "question": .string(maximumLength: 180), "text": .string(maximumLength: 900), "status": .string(["ready", "insufficientEvidence", "resolved", "stale"]),
             "priority": .string(["normal", "important"]), "utteranceIDs": referenceArray(speechIDs), "passageIDs": referenceArray(passageIDs)
         ])
         let answer: Self = .object([
-            "text": .string(), "status": .string(["ready", "insufficientEvidence"]),
+            "text": .string(maximumLength: 1_200), "status": .string(["ready", "insufficientEvidence"]),
             "utteranceIDs": referenceArray(speechIDs), "passageIDs": referenceArray(passageIDs)
         ])
         let manual = context.question != nil
