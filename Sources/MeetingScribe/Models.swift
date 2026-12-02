@@ -55,6 +55,20 @@ struct TranscriptSegment: Identifiable, Sendable {
     }
 }
 
+enum TranscriptionProvider: String, CaseIterable, Identifiable, Sendable {
+    case local
+    case online
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .local: return "本地 · Whisper（设备端）"
+        case .online: return "在线 · Qwen3-ASR（硅基流动）"
+        }
+    }
+}
+
 enum SummaryProvider: String, CaseIterable, Identifiable, Sendable {
     case ollama
     case openRouter
@@ -97,6 +111,9 @@ enum SettingsKey {
     static let ollamaModel = "ollamaModel"
     static let openRouterModel = "openRouterModel"
     static let siliconFlowModel = "siliconFlowModel"
+    static let transcriptionProvider = "transcriptionProvider"
+    /// Kept for one-time compatibility with the previous online/local switch.
+    static let legacyTranscriptionEngine = "transcriptionEngine"
     static let whisperModel = "whisperModel"
     static let expectedSpeakers = "expectedSpeakers"
     static let meetingMode = "meetingMode"

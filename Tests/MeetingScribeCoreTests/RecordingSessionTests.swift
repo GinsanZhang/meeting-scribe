@@ -73,7 +73,7 @@ private actor PreparationGateRecognizer: SpeechRecognizing {
     let archive = try MeetingArchive(directory: root)
     let settings = MeetingRecordingSettings(transcriptionModel: "fixture-whisper-large", systemAudioEnabled: false,
         speakerModelID: "fixture-speaker-v3", expectedSpeakers: 3,
-        assistantProvider: "ollama", assistantModel: "qwen2.5:7b")
+        assistantProvider: "ollama", assistantModel: "qwen2.5:7b", transcriptionProvider: "siliconFlow")
     let session = RecordingSession(title: "所用设置留档", mode: .inPerson, capture: FixtureCapture(packets: []),
         recognizer: FixtureRecognizer(), archive: archive, recordingSettings: settings)
     try await session.start()
@@ -85,6 +85,7 @@ private actor PreparationGateRecognizer: SpeechRecognizing {
     #expect(restored.recordingSettings?.expectedSpeakers == 3)
     #expect(restored.recordingSettings?.assistantProvider == "ollama")
     #expect(restored.recordingSettings?.assistantModel == "qwen2.5:7b")
+    #expect(restored.recordingSettings?.transcriptionProvider == "siliconFlow")
 }
 
 actor FixtureCapture: AudioCapturing {

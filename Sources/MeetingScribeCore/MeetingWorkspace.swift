@@ -66,6 +66,7 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
 /// rewrite it. Source failures remain separately recorded in `sourceIssues`.
 public struct MeetingRecordingSettings: Codable, Equatable, Sendable {
     public let transcriptionModel: String
+    public let transcriptionProvider: String
     public let systemAudioEnabled: Bool
     public let speakerModelID: String?
     public let expectedSpeakers: Int?
@@ -74,8 +75,9 @@ public struct MeetingRecordingSettings: Codable, Equatable, Sendable {
     public let assistantProvider: String?
     public let assistantModel: String?
     public init(transcriptionModel: String, systemAudioEnabled: Bool, speakerModelID: String? = nil, expectedSpeakers: Int? = nil,
-                assistantProvider: String? = nil, assistantModel: String? = nil) {
+                assistantProvider: String? = nil, assistantModel: String? = nil, transcriptionProvider: String = "local") {
         self.transcriptionModel = transcriptionModel
+        self.transcriptionProvider = transcriptionProvider
         self.systemAudioEnabled = systemAudioEnabled
         self.speakerModelID = speakerModelID
         self.expectedSpeakers = expectedSpeakers
@@ -84,12 +86,13 @@ public struct MeetingRecordingSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case transcriptionModel, systemAudioEnabled, speakerModelID, expectedSpeakers, assistantProvider, assistantModel
+        case transcriptionModel, transcriptionProvider, systemAudioEnabled, speakerModelID, expectedSpeakers, assistantProvider, assistantModel
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         transcriptionModel = try values.decode(String.self, forKey: .transcriptionModel)
+        transcriptionProvider = try values.decodeIfPresent(String.self, forKey: .transcriptionProvider) ?? "local"
         systemAudioEnabled = try values.decode(Bool.self, forKey: .systemAudioEnabled)
         speakerModelID = try values.decodeIfPresent(String.self, forKey: .speakerModelID)
         expectedSpeakers = try values.decodeIfPresent(Int.self, forKey: .expectedSpeakers)

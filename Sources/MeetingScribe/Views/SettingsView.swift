@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.ollamaModel) private var ollamaModel = SummaryProvider.ollama.defaultModel
     @AppStorage(SettingsKey.openRouterModel) private var openRouterModel = SummaryProvider.openRouter.defaultModel
     @AppStorage(SettingsKey.siliconFlowModel) private var siliconFlowModel = SummaryProvider.siliconFlow.defaultModel
+    @AppStorage(SettingsKey.transcriptionProvider) private var transcriptionProviderRaw = TranscriptionProvider.local.rawValue
     @AppStorage(SettingsKey.whisperModel) private var whisperModel = "openai_whisper-base"
     @AppStorage(SettingsKey.expectedSpeakers) private var expectedSpeakers = 0
 
@@ -56,7 +57,7 @@ struct SettingsView: View {
                 }
             }
             Section("设置生效范围") {
-                Text("辅助模型用于后续新请求；转录模型和音源在下场会议生效。录音与转录始终在本机处理。")
+                Text("辅助模型用于后续新请求；转录引擎和音源在下场会议生效。录音始终在本机处理。")
                     .font(.caption).foregroundStyle(.secondary)
                 if providerRaw != SummaryProvider.ollama.rawValue {
                     Text("云端辅助会发送相关会议文字、已有纪要与已选资料片段给所选服务商，不发送原始录音。")
@@ -65,15 +66,32 @@ struct SettingsView: View {
             }
 
             Section("转录") {
-                Picker("Whisper 模型", selection: $whisperModel) {
-                    Text("base（多语言，约 145 MB，默认）").tag("openai_whisper-base")
-                    Text("small（多语言，约 466 MB）").tag("openai_whisper-small")
-                    Text("large-v3-turbo").tag("large-v3-v20240930_626MB")
-                    Text("tiny（最快调试用）").tag("openai_whisper-tiny")
+                Picker("识别引擎", selection: $transcriptionProviderRaw) {
+                    ForEach(TranscriptionProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider.rawValue)
+                    }
                 }
-                Text("首次运行会从 Hugging Face 下载所选模型，之后离线可用。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if transcriptionProviderRaw == TranscriptionProvider.online.rawValue {
+                    apiKeyRow(
+                        label: "硅基流动 API Key（Qwen3-ASR-1.7B）",
+                        input: $siliconFlowKeyInput,
+                        saved: $siliconFlowKeySaved,
+                        account: SummaryProvider.siliconFlow.rawValue
+                    )
+                    Text("在线识别按音频片段发送到硅基流动；原始会议录音仍保存在本机，识别会有几秒延迟并产生服务费用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Whisper 模型", selection: $whisperModel) {
+                        Text("base（多语言，约 145 MB，默认）").tag("openai_whisper-base")
+                        Text("small（多语言，约 466 MB）").tag("openai_whisper-small")
+                        Text("large-v3-turbo").tag("large-v3-v20240930_626MB")
+                        Text("tiny（最快调试用）").tag("openai_whisper-tiny")
+                    }
+                    Text("首次运行会从 Hugging Face 下载所选模型，之后离线可用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("本地录音保留") {
                 Picker("自动清理", selection: Binding(get: { retentionDays }, set: { value in

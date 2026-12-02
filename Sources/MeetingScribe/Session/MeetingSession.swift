@@ -133,13 +133,23 @@ final class MeetingSession: ObservableObject {
     var preparationStageTitle: String {
         switch preparationStage {
         case .idle: "等待开始"
-        case .transcriptionModel: "准备本地转录模型"
+        case .transcriptionModel:
+            currentTranscriptionProvider == .online ? "连接在线转录服务" : "准备本地转录模型"
         case .speakerModel: "准备说话人识别"
         case .audioSources: "检查录音权限与音源"
         case .ready: "音源已就绪"
         case .failed: "准备失败"
         case .cancelled: "已取消准备"
         }
+    }
+
+    private var currentTranscriptionProvider: TranscriptionProvider {
+        if let raw = UserDefaults.standard.string(forKey: SettingsKey.transcriptionProvider),
+           let provider = TranscriptionProvider(rawValue: raw) { return provider }
+        if UserDefaults.standard.string(forKey: SettingsKey.legacyTranscriptionEngine) == TranscriptionProvider.online.rawValue {
+            return .online
+        }
+        return .local
     }
 
     init(storageDirectory: URL? = nil) {
@@ -200,7 +210,19 @@ final class MeetingSession: ObservableObject {
         preparationStage = .idle
         isStarting = true
         isSummarizing = false
-        let model = UserDefaults.standard.string(forKey: SettingsKey.whisperModel) ?? "openai_whisper-base"
+        let transcriptionProvider = currentTranscriptionProvider
+        let localModel = UserDefaults.standard.string(forKey: SettingsKey.whisperModel) ?? "openai_whisper-base"
+        let transcriptionModel: String
+        let recognizer: any SpeechRecognizing
+        switch transcriptionProvider {
+        case .local:
+            transcriptionModel = localModel
+            recognizer = WhisperKitEngine(model: localModel)
+        case .online:
+            transcriptionModel = SiliconFlowSpeechRecognizer.modelID
+            let key = KeychainStore.read(account: SummaryProvider.siliconFlow.rawValue)
+            recognizer = SiliconFlowSpeechRecognizer(apiKey: key)
+        }
         let assistantProvider = SummaryProvider(rawValue: UserDefaults.standard.string(forKey: SettingsKey.summaryProvider) ?? "") ?? .ollama
         let assistantModelKey: String
         switch assistantProvider {
@@ -219,14 +241,15 @@ final class MeetingSession: ObservableObject {
         let session = RecordingSession(
             title: name.isEmpty ? "新会议" : name, mode: coreMode,
             capture: capture,
-            recognizer: WhisperKitEngine(model: model), archive: archive,
+            recognizer: recognizer, archive: archive,
             speakerAnalyzer: analyzer,
-            recordingSettings: MeetingRecordingSettings(transcriptionModel: model,
+            recordingSettings: MeetingRecordingSettings(transcriptionModel: transcriptionModel,
                 systemAudioEnabled: coreMode == .online && systemAudioEnabled,
                 speakerModelID: analyzer == nil ? nil : SpeakerKitDiarizer.voiceModelID,
                 expectedSpeakers: analyzer != nil && expectedCount > 0 ? expectedCount : nil,
                 assistantProvider: assistantProvider.rawValue,
-                assistantModel: assistantModel)
+                assistantModel: assistantModel,
+                transcriptionProvider: transcriptionProvider.rawValue)
         )
         recording = session
         preparationStageTask = Task { [weak self] in
