@@ -17,9 +17,10 @@ import Darwin
         let arguments = Array(CommandLine.arguments.dropFirst())
         let names = arguments.isEmpty ? ["tingting-a", "tingting-b", "meijia-a"] : arguments
         guard names.count == 3, names.allSatisfy({ !$0.contains("/") && !$0.contains("..") }) else { throw ArchiveError.invalidAudio }
+        let expectedSpeakers = ProcessInfo.processInfo.environment["MEETING_SCRIBE_EXPECTED_SPEAKERS"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
         var clips: [[Float]] = []
         for name in names { clips.append(try read(root.appendingPathComponent(name + ".caf"))) }
-        let diarizer = SpeakerKitDiarizer(downloadBase: root.appendingPathComponent("models"))
+        let diarizer = SpeakerKitDiarizer(expectedSpeakers: expectedSpeakers, downloadBase: root.appendingPathComponent("models"))
         let started = Date()
         try await diarizer.prepare()
         let prepared = Date()
@@ -70,7 +71,7 @@ import Darwin
         if forgottenCandidate != nil { failures.append("删除声纹后仍被匹配") }
         if first == nil || second == nil || third == nil || first != third || first == second { failures.append("合成轮流发言的两名说话人未稳定区分") }
         let result: [String: Any] = [
-            "modelID": SpeakerKitDiarizer.voiceModelID, "source": "macOS synthetic speech only; no microphone",
+            "modelID": SpeakerKitDiarizer.voiceModelID, "expectedSpeakers": expectedSpeakers as Any, "source": "macOS synthetic speech only; no microphone",
             "modelPreparationSeconds": prepared.timeIntervalSince(started), "clips": metrics,
             "sameVoiceCosine": same, "differentVoiceCosine": different,
             "sameVoiceCandidate": sameCandidate != nil, "differentVoiceCandidate": differentCandidate != nil,
