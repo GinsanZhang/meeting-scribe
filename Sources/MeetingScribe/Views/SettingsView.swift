@@ -97,6 +97,20 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("键盘快捷键") {
+                VStack(alignment: .leading, spacing: 7) {
+                    shortcutRow("⌘N", "新建会议")
+                    shortcutRow("⌘R", "开始会议")
+                    shortcutRow("⌘S", "停止录制 / 保存归档")
+                    shortcutRow("⌘1", "当前会议")
+                    shortcutRow("⌘2", "会议记录")
+                    shortcutRow("⌘3", "知识库")
+                    shortcutRow("⌘,", "打开设置")
+                }
+                Text("这些快捷键不依赖完整 Tab 焦点；打开 macOS“全键盘访问”后，还可以用 Tab 访问更多控件。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("记住的声纹") {
                 if session.rememberedVoices.isEmpty { Text("尚未记住声纹。可从发言的说话人标签中选择记住。").font(.caption).foregroundStyle(.secondary) }
                 ForEach(session.rememberedVoices) { voice in
@@ -158,6 +172,19 @@ struct SettingsView: View {
     }
 
     private var retentionDays: Int { if case .days(let value) = session.retention { value } else { 0 } }
+
+    private func shortcutRow(_ shortcut: String, _ action: String) -> some View {
+        HStack(spacing: 10) {
+            Text(shortcut)
+                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                .frame(width: 42, alignment: .leading)
+                .foregroundStyle(.teal)
+            Text(action).font(.callout)
+            Spacer()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("快捷键 (shortcut)：(action)")
+    }
 
     private func apiKeyRow(
         label: String,
