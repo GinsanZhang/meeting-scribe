@@ -10,6 +10,14 @@ private enum WorkspaceSection: String, CaseIterable {
         case .knowledge: "square.stack.3d.up"
         }
     }
+
+    var keyboardShortcut: KeyEquivalent {
+        switch self {
+        case .current: "1"
+        case .history: "2"
+        case .knowledge: "3"
+        }
+    }
 }
 
 private enum MeetingTheme {
@@ -133,6 +141,7 @@ struct ContentView: View {
             }
             Button { showingSettings = true } label: { Image(systemName: "slider.horizontal.3").padding(8) }
                 .buttonStyle(.plain).accessibilityLabel("打开设置")
+                .keyboardShortcut(",", modifiers: .command)
         }
         .padding(.horizontal, 18)
         .frame(height: 54)
@@ -150,7 +159,9 @@ struct ContentView: View {
                         .padding(.horizontal, 13).padding(.vertical, 12)
                         .background(section == item ? Color.teal.opacity(0.32) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                 }
-                .buttonStyle(.plain).accessibilityValue(section == item ? "已选中" : "")
+                .buttonStyle(.plain)
+                .accessibilityValue(section == item ? "已选中" : "")
+                .keyboardShortcut(item.keyboardShortcut, modifiers: .command)
             }
             Divider().overlay(.white.opacity(0.12)).padding(.vertical, 15)
             Text("最近的会议").font(.caption).foregroundStyle(.white.opacity(0.45)).padding(.horizontal, 12)
