@@ -323,3 +323,4 @@ M2 至 M4 可以按完整用户场景迭代，但第一阶段交付必须包含�
 - [交互流程及补充状态](../design/interaction-flows.md)
 - [角色动效分镜](../design/prototypes/secretary-motion-v1.png)与[触发说明](../design/prototypes/meeting-secretary-v2-prompts.md)
 - [第一阶段验收场景](acceptance-scenarios.md)
+- [真实设备验收清单](real-device-acceptance.md)
