@@ -113,7 +113,7 @@ These are two product stages, not released versions. Development is currently fo
 
 ## Status
 
-Stage 1 private-advisor implementation is active (2026-12-01): SwiftPM package, macOS 14+, Swift 6, with 156 core behavior tests passing and a signed Release app build. The current product records locally, transcribes, shows playable speech snippets, updates minutes autonomously, prepares private answers and suggestions, grounds them in selected knowledge, searches titles, transcript, notes, assistant suggestions, and manual Q&A, lets users review that assistant context after reopening a meeting, exports it with source citations, and preserves recoverable meeting history. Stage 2 direct meeting participation remains future work.
+Stage 1 private-advisor implementation is active (2026-12-02): SwiftPM package, macOS 14+, Swift 6, with 168 core behavior tests passing and a freshly rebuilt, signed Release app. The current product records locally, transcribes, shows playable speech snippets, updates minutes autonomously, prepares private answers and suggestions, grounds them in selected knowledge, searches titles, transcript, notes, assistant suggestions, and manual Q&A, lets users review that assistant context after reopening a meeting, exports it with source citations, and preserves recoverable meeting history. Stage 2 direct meeting participation remains future work.
 
 - **Capture**: mic via AVAudioEngine, system audio via ScreenCaptureKit (audio-only stream), both converted to 16 kHz mono
 - **Transcription**: WhisperKit (on-device Whisper, Core ML) on 6 s windows with 1 s overlap
