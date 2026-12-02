@@ -486,3 +486,5 @@
 ## A17 快捷键可发现性
 
 设置页新增 ⌘N 新建、⌘R 开始、⌘S 停止/归档、⌘1–3 切换工作区和 ⌘, 打开设置的可见说明，并明确其与全键盘访问 Tab 焦点的区别；应用 Debug 构建通过。
+
+随后发现快捷键行的 SwiftUI 动态无障碍标签可能被本地化为 `(shortcut)/(action)` 占位符，改为 `.accessibilityElement(children: .ignore)` 与逐字字符串拼接；源码与 Debug 构建已通过，待新鲜原生 AX 会话确认最终读屏文本。

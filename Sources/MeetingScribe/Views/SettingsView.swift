@@ -182,8 +182,10 @@ struct SettingsView: View {
             Text(action).font(.callout)
             Spacer()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("快捷键 (shortcut)：(action)")
+        .accessibilityElement(children: .ignore)
+        // Use a verbatim label so VoiceOver does not expose the interpolation
+        // placeholder names instead of the actual shortcut and action.
+        .accessibilityLabel(Text(verbatim: "快捷键 " + shortcut + "：" + action))
     }
 
     private func apiKeyRow(
