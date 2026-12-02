@@ -28,8 +28,8 @@
 - 最新 7B 合成复测发现并修复了三类真实模型输出缺口：模型漏填明确待办的负责人/期限时，从同一条明确承诺原话保守补全；冲突问题只引用一份资料时，保留全部相关已选资料并降为依据不足；资料前提校验降级时仍追加会议时间线原话。修复后 168 项回归和 `sh scripts/check-assistant.sh qwen2.5:7b` 限定检查通过；仍不替代人工语义复核。
 - 退出边界修复：从设置/导出弹窗触发退出且存在未保存内容时，先结束遮挡 sheet 再展示保存决策提示，避免窗口停在“正在停止采集”而看不到提示；新 QA 包已重新打开并复测设置、录音清理后的详情与回收站入口。
 - A17 可用性补强：设置页新增可见的 ⌘N/⌘R/⌘S/⌘1–3/⌘, 快捷键说明，并明确全键盘访问可继续提供更完整的 Tab 焦点；应用 Debug 构建通过。
-- A17 无障碍标签修正：快捷键说明行改为显式拼接实际按键和操作，避免 SwiftUI 本地化占位符出现在 VoiceOver 文本中；Debug 构建通过，新的原生 AX 树仍待下一次独立 QA 会话复测。
-- 2026-12-02 为 A17 重新生成隔离 Release 包 `Meeting Scribe QA Validation8.app`（新 bundle identifier `com.meeting-scribe.qa.validation8`），并通过代码签名校验；二进制包含当前 `SettingsView.swift` 构建路径。原生 AX 连接在读取新包时超时，因此仍不能把新包的快捷键标签标记为已完成 UI 验收。
+- A17 无障碍标签修正：快捷键说明行改为显式拼接实际按键和操作，并增加 `accessibilityRepresentation`，避免 SwiftUI 本地化占位符出现在 VoiceOver 文本中；Debug 完整回归和 Release 构建均通过，新的原生 AX 树仍待独立 QA 会话复测。
+- 2026-12-02 为 A17 重新生成隔离 Release 包 `Meeting Scribe QA Validation9.app`（新 bundle identifier `com.meeting-scribe.qa.validation9`），并通过代码签名校验；二进制包含当前 `SettingsView.swift` 构建路径。原生 AX 连接在读取新包时超时，因此仍不能把新包的快捷键标签标记为已完成 UI 验收。
 - 声纹探针补充验证：`MEETING_SCRIBE_EXPECTED_SPEAKERS=2 sh scripts/check-speakers.sh` 能让中文合成轮流发言稳定分成两组，但中文跨会议声纹候选仍低于保守阈值；英文夹具在同一设置下通过有限检查。该变量只用于探针，产品仍以设置页的“预期发言人数”控制模型，不能替代真人声纹校准。
 - 当前 HEAD 复跑 `sh scripts/check-assistant.sh qwen2.5:7b` 仍通过固定合成夹具；本轮记录自主整理约 12.05 秒、依据问题约 4.14 秒，仅作为探针，不作为真实会议 SLA。
 - 设置页主线程钥匙串读取阻塞已由线程采样定位，改为后台检查元数据及按需读取；独立 QA 验证设置页打开和完成返回。合成隔离命名空间通过实际 Keychain 保存/替换/读取/删除，未操作产品密钥。

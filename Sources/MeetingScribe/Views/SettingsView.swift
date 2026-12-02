@@ -183,8 +183,13 @@ struct SettingsView: View {
             Spacer()
         }
         .accessibilityElement(children: .ignore)
-        // Use a verbatim label so VoiceOver does not expose the interpolation
-        // placeholder names instead of the actual shortcut and action.
+        // Use an explicit representation and verbatim label so VoiceOver does
+        // not expose SwiftUI's interpolation placeholder names instead of the
+        // actual shortcut and action. The representation also replaces the
+        // visual HStack for AX clients that ignore custom labels on groups.
+        .accessibilityRepresentation {
+            Text(verbatim: "快捷键 " + shortcut + "：" + action)
+        }
         .accessibilityLabel(Text(verbatim: "快捷键 " + shortcut + "：" + action))
     }
 
