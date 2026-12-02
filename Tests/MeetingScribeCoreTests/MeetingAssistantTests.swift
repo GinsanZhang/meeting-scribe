@@ -1145,6 +1145,31 @@ private struct UnverifiedAutomaticConclusionModel: AssistantGenerating {
     #expect(card.text.contains("优先级") || card.text.contains("不能确定"))
 }
 
+@Test func aConflictAnswerRetainsEveryRelevantSourceWhenTheModelCitesOnlyOne() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let firstFile = root.appendingPathComponent("条款A.txt")
+    let secondFile = root.appendingPathComponent("条款B.txt")
+    try "验收条款 A：测试通过并取得客户书面确认后才可验收。未注明优先级。".write(to: firstFile, atomically: true, encoding: .utf8)
+    try "补充验收条款 B：只要测试通过即可验收。未注明签署日期或优先级。".write(to: secondFile, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let first = try await library.importFile(firstFile)
+    let second = try await library.importFile(secondFile)
+    let passages = try await library.search("两份验收条款对于客户书面确认的要求是否一致？现在应按哪份执行？", scope: KnowledgeScope(documentIDs: [first.id, second.id]))
+    let cited = try #require(passages.first { $0.documentID == first.id })
+    var meeting = MeetingRecord(title: "冲突引用完整性", mode: .online)
+    meeting.utterances = [Utterance(text: "两份验收条款现在应按哪份执行？", start: 0, end: 2, source: .system, speaker: .remote)]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+        text: "两份资料的要求不一致，不能确定应按哪份执行。", utteranceIDs: [meeting.utterances[0].id], status: .insufficientEvidence,
+        passageIDs: [cited.id]))), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [first.id, second.id]))
+    await assistant.ask(meeting.utterances[0].text, in: meeting)
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .insufficientEvidence)
+    #expect(Set(answer.knowledge.map(\.documentID)) == Set([first.id, second.id]))
+}
+
 private struct ConflictingFocusedAnswerModel: AssistantGenerating {
     let passageIDs: [UUID]
 

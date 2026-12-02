@@ -470,3 +470,7 @@
 ## A17 工作区快捷键增强
 
 最新 QA 包在隔离窗口中验证工作区快捷键：Cmd-1 切换当前会议，Cmd-2 切换会议记录，Cmd-3 切换知识库，Cmd-, 打开设置；前述动作均通过辅助功能树确认目标界面或设置 sheet 已出现。快捷键补充后核心回归仍为 **165/165**。默认 macOS 键盘访问下 Tab 的完整焦点顺序和实际减少动态效果开关仍待用户授权后的人工复测。
+
+## 真实模型边界护栏补强（168）
+
+本轮先用受控本机 `qwen2.5:7b` 合成检查复现三个缺口：自动纪要把明确承诺字段漏在文本里、冲突问题只保留一份资料引用、资料前提降级文案遮蔽已知会议日期。分别加入红灯测试 `aModelOmittingCommitmentFieldsGetsGroundedOwnerAndDeadline`、`aConflictQuestionRetrievesEvidenceFromEverySelectedDocument`、`aConflictAnswerRetainsEveryRelevantSourceWhenTheModelCitesOnlyOne`，再以领域层保守补全、冲突来源完整保留和时间线追加通过绿灯。完整回归从 165 增至 **168/168**；`sh scripts/check-assistant.sh qwen2.5:7b` 最新限定检查通过。声纹探针仍明确复现中文合成声线无法稳定区分，不纳入通过结论。

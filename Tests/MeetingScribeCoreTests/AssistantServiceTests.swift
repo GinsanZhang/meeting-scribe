@@ -320,6 +320,23 @@ private actor UncheckedQuestionHTTP: AssistantHTTPTransport {
     #expect(try await MeetingArchive(directory: root).loadAssistant(for: meeting.id).notes.first?.due == "下周三上午")
 }
 
+@Test func aModelOmittingCommitmentFieldsGetsGroundedOwnerAndDeadline() async throws {
+    var meeting = MeetingRecord(title: "模型漏填待办字段", mode: .online)
+    let speech = Utterance(text: "我负责测试，十二月三日提交测试结果。", start: 0, end: 3, source: .microphone, speaker: .you)
+    let question = Utterance(text: "按照验收条款，十二月四日能验收吗？", start: 3, end: 6, source: .system, speaker: .remote)
+    meeting.utterances = [speech, question]
+    let raw: [String: Any] = ["notes": [["kind": "action", "text": "提交测试结果", "utteranceIDs": [speech.id.uuidString, question.id.uuidString],
+        "ownerUtteranceID": NSNull(), "due": "十二月四日能验收吗？"]], "assistance": []]
+    let content = String(decoding: try JSONSerialization.data(withJSONObject: raw), as: UTF8.self)
+    let payload = try JSONSerialization.data(withJSONObject: ["message": ["role": "assistant", "content": content]])
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .ollama(URL(string: "http://localhost:11434/api/chat")!), model: "fixture"), transport: FixtureAssistantHTTP(data: payload))
+    let assistant = MeetingAssistant(model: model)
+    await assistant.observe(meeting)
+    let note = try #require(await assistant.snapshot().notes.first)
+    #expect(note.ownerUtteranceID == speech.id)
+    #expect(note.due == "十二月三日")
+}
+
 @Test func aDeadlineQuoteCannotClaimAnUnrelatedSpeechAsItsSource() async throws {
     var meeting = MeetingRecord(title: "期限引用必须对应原话", mode: .online)
     let owner = Utterance(text: "我周四提交报告。", start: 0, end: 2, source: .microphone, speaker: .you)

@@ -6,7 +6,7 @@
 
 | 范围 | 结果与限制 |
 |---|---|
-| 核心行为 | 165 项完整回归通过；本地磁盘、PCM/CAF、PDF 为实际实现，系统采集与推理使用外部边界替身 |
+| 核心行为 | 168 项完整回归通过；本地磁盘、PCM/CAF、PDF 为实际实现，系统采集与推理使用外部边界替身 |
 | 构建 | Debug 与 Release 构建通过；下述转录配置修正后的 Release 复核也通过 |
 | 原生回听 | 隔离 QA 中真实合成音频播放、暂停、切换和进度通过；麦克风引擎已尽力启用 Apple voice processing，但未验证录制同时回放的实际声学回声 |
 | 原生修订与身份 | 待办修订后重开、确认/完成分离、说话人范围关联/撤销、资料范围独立通过 |
@@ -14,7 +14,7 @@
 | PDF 排版 | 合成四页 PDF 经 Poppler 渲染逐页查看；修复短发言尾字跨页，中文、页码和边界通过。复现：先构建后执行 `sh scripts/check-export.sh` |
 | 音频回调与平台 | 软件离线音频回调收到合成帧；可用输入设备枚举和隔离 Keychain 保存/替换/读取/删除通过，未打开麦克风 |
 | 真实 Whisper | base 仍有错字；高精度模型在同一合成样例上关键用词及日期正确，五段原话均保留。单样例不代表总体质量通过 |
-| 真实辅助模型 | 官方 Ollama v0.40.19 与 qwen2.5:7b 已实际运行；2026-12-02 最新限定夹具检查通过自动待办/日期、资料不足降级、知识前提完整性、时间线事实保留、费用证据缺失、冲突优先级和未回答问题状态护栏；仍需人工语义复核，尚未通过总体质量验收 |
+| 真实辅助模型 | 官方 Ollama v0.40.19 与 qwen2.5:7b 已实际运行；最新限定夹具检查通过自动待办/日期、资料不足降级、知识前提完整性、时间线事实保留、费用证据缺失、冲突优先级和未回答问题状态护栏；仍需人工语义复核，尚未通过总体质量验收 |
 
 ### 2026-12-02 边界探针复跑
 
@@ -22,6 +22,13 @@
 - `sh scripts/check-audio-callback.sh`（受控本机权限）：合成回调收到 7 次 1600 帧，输出 `Software-only audio callback completed`；未打开用户麦克风。
 - `sh scripts/check-export.sh`：Markdown/PDF 生成并落盘，PDF 为 4 页 A4、未加密；未读取正式会议。
 - 同轮 `sh scripts/check-speakers.sh` 复跑仍显示中文合成声线相似度反转（同声线 0.95057、不同声线 0.96688，轮换均归同一组）；单条记忆声纹的 0.97 高置信度护栏已阻止陌生声线推荐，但同声线也会保留为未知，因此继续保留“中文真人声纹阈值与音质待校准”的发布缺口。
+
+### 2026-12-02 最新模型护栏修复复测
+
+- 红灯→绿灯：`aModelOmittingCommitmentFieldsGetsGroundedOwnerAndDeadline` 覆盖模型漏填负责人/期限，以及把问题日期误写入待办；领域层只从同一条“我负责/我来/我会”承诺原话恢复字段，并拒绝无出处年份。
+- 红灯→绿灯：`aConflictQuestionRetrievesEvidenceFromEverySelectedDocument` 与 `aConflictAnswerRetainsEveryRelevantSourceWhenTheModelCitesOnlyOne` 覆盖冲突问题的双资料检索和引用完整性；缺少任一来源时降为依据不足并保留全部相关资料。
+- 红灯→绿灯：资料前提不足时仍追加会议时间线原话，避免安全降级文案遮蔽已知日期。
+- 最新命令 `sh scripts/check-assistant.sh qwen2.5:7b` 在隔离端口 `127.0.0.1:19144` 通过，结果目录为 `/private/tmp/meeting-scribe-assistant-check/11FE0E7A-23B5-41FD-9EA2-4BA4E8F5761F`；仅为固定合成夹具，仍需人工语义、延迟和真实会议验收。
 
 ### 最近一次隔离原生 QA
 

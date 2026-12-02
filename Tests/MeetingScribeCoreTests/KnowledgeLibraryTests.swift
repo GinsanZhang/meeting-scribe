@@ -69,6 +69,21 @@ import MeetingScribeCore
     #expect(try await reopened.search("交付", scope: KnowledgeScope()).isEmpty)
 }
 
+@Test func aConflictQuestionRetrievesEvidenceFromEverySelectedDocument() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let firstFile = root.appendingPathComponent("条款A.txt")
+    let secondFile = root.appendingPathComponent("条款B.txt")
+    try "验收条款 A：测试通过并取得客户书面确认后才可验收。未注明优先级。".write(to: firstFile, atomically: true, encoding: .utf8)
+    try "补充验收条款 B：只要测试通过即可验收。未注明签署日期或优先级。".write(to: secondFile, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let first = try await library.importFile(firstFile)
+    let second = try await library.importFile(secondFile)
+    let hits = try await library.search("两份验收条款对于客户书面确认的要求是否一致？现在应按哪份执行？", scope: KnowledgeScope(documentIDs: [first.id, second.id]))
+    #expect(Set(hits.map(\.documentID)) == Set([first.id, second.id]))
+}
+
 @Test func aTextPDFKeepsThePageNumberForItsEvidence() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

@@ -460,18 +460,26 @@ public actor MeetingAssistant {
                     ? Self.missingKnowledgeConditions(in: answer.text, sources: knowledge.map(\.text)) : []
                 let sourceTexts = evidence.map(\.text) + knowledge.map(\.text)
                 let unsupportedConflictSelection = Self.selectsUnprioritizedConflict(answer.text, question: text, sources: sourceTexts)
+                let conflictSources = Self.requiresMultipleKnowledgeSources(for: text, knowledge: knowledge)
+                let citedDocumentIDs = Set(knowledge.filter { answer.passageIDs.contains($0.id) }.map(\.documentID))
+                let missingConflictCitation = conflictSources && citedDocumentIDs.count < Set(knowledge.map(\.documentID)).count
+                let conflictExplanationTerms = ["一致", "相同", "不一致", "冲突", "不同", "矛盾", "两份"]
+                let missingConflictExplanation = conflictSources && !conflictExplanationTerms.contains { answer.text.localizedCaseInsensitiveContains($0) }
+                let conflictEvidenceGap = missingConflictCitation || missingConflictExplanation
                 let unresolvedKnowledgeConditions = answer.status == .ready && knowledgeCitationRequired
                     && Self.leavesKnowledgeConditionsUnresolved(answer.text)
                 let missingTimelineFacts = Self.missingTimelineFacts(for: text, answer: answer.text, evidence: evidence)
                 let valid = referencesValid && hasEvidence && (answer.status != .ready || topicMatches) && !unsupportedConflictSelection
-                    && !missingKnowledgeCitation && missingKnowledgeConditions.isEmpty && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
+                    && !missingKnowledgeCitation && !conflictEvidenceGap && missingKnowledgeConditions.isEmpty && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
                 let explainsMissingEvidence = referencesValid && answer.status == .insufficientEvidence
                     && !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let safeText: String
+                var safeText: String
                 if !topicMatches {
                     safeText = Self.missingTopicExplanation(for: text)
                 } else if missingKnowledgeCitation {
                     safeText = "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
+                } else if conflictEvidenceGap {
+                    safeText = Self.unprioritizedConflictExplanation
                 } else if unsupportedConflictSelection {
                     safeText = Self.unprioritizedConflictExplanation
                 } else if !missingKnowledgeConditions.isEmpty {
@@ -480,8 +488,14 @@ public actor MeetingAssistant {
                     let timeline = missingTimelineFacts.prefix(2).joined(separator: "\n")
                     safeText = timeline.isEmpty ? answer.text : answer.text + "\n相关会议原话（请核对）：\n" + timeline
                 }
+                if !missingTimelineFacts.isEmpty {
+                    let timeline = missingTimelineFacts.prefix(2).joined(separator: "\n")
+                    if !timeline.isEmpty && !safeText.contains(timeline) {
+                        safeText += "\n相关会议原话（请核对）：\n" + timeline
+                    }
+                }
                 state.conversation[index].text = !topicMatches || missingKnowledgeCitation || !missingKnowledgeConditions.isEmpty || unsupportedConflictSelection
-                    || unresolvedKnowledgeConditions || !missingTimelineFacts.isEmpty || valid || explainsMissingEvidence
+                    || conflictEvidenceGap || unresolvedKnowledgeConditions || !missingTimelineFacts.isEmpty || valid || explainsMissingEvidence
                     ? safeText : "缺少可核对的来源，请补充资料或确认现场信息。"
                 state.conversation[index].status = valid && answer.status == .ready ? .ready : .insufficientEvidence
                 if valid && !currentKnowledge { state.conversation[index].status = .stale }
@@ -491,7 +505,7 @@ public actor MeetingAssistant {
                     state.conversation[index].status = .stale
                 }
                 state.conversation[index].utteranceIDs = answer.utteranceIDs.filter { available.contains($0) }
-                state.conversation[index].knowledge = knowledge.filter { answer.passageIDs.contains($0.id) }
+                state.conversation[index].knowledge = conflictEvidenceGap ? knowledge : knowledge.filter { answer.passageIDs.contains($0.id) }
                 state.conversation[index].sourceTexts = Dictionary(evidence.filter { answer.utteranceIDs.contains($0.id) }.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
             } else {
                 state.conversation[index].text = "辅助服务未返回可用答案，可以重试。"
@@ -626,7 +640,8 @@ public actor MeetingAssistant {
                 return
             }
             let available = Set(meeting.utterances.map(\.id))
-            let supported = (state.preferences.minutesEnabled ? output.notes : []).filter { proposal in
+            let enrichedNotes = output.notes.map { Self.enrichCommitment($0, using: meeting.utterances) }
+            let supported = (state.preferences.minutesEnabled ? enrichedNotes : []).filter { proposal in
                 !proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 !proposal.utteranceIDs.isEmpty && Set(proposal.utteranceIDs).isSubset(of: available)
                 && (proposal.ownerUtteranceID == nil || available.contains(proposal.ownerUtteranceID!))
@@ -742,7 +757,7 @@ public actor MeetingAssistant {
             var processed = (state.processedSpeech ?? [:]).filter { available.contains($0.key) }
             for speech in meeting.utterances where pending.contains(speech.id) && completed.contains(speech.id) { processed[speech.id] = speech.text }
             state.processedSpeech = processed
-            state.issue = !state.preferences.minutesEnabled || supported.count == output.notes.count ? nil : "部分纪要缺少可核对的事实依据，或把提问当作已确定事项，未采用。"
+            state.issue = !state.preferences.minutesEnabled || supported.count == enrichedNotes.count ? nil : "部分纪要缺少可核对的事实依据，或把提问当作已确定事项，未采用。"
             if let issue = output.issue { state.issue = [state.issue, issue].compactMap { $0 }.joined(separator: "\n") }
             state.revision += 1
         } catch {
@@ -797,6 +812,13 @@ public actor MeetingAssistant {
         let terms = ["条款", "资料", "依据", "根据", "合同", "文档", "文件", "policy", "document", "source"]
         let normalized = question.lowercased()
         return terms.contains(where: normalized.contains)
+    }
+
+    private static func requiresMultipleKnowledgeSources(for question: String, knowledge: [KnowledgePassage]) -> Bool {
+        guard Set(knowledge.map(\.documentID)).count > 1 else { return false }
+        let normalized = question.lowercased()
+        let comparisonTerms = ["两份", "两条", "两版", "哪份", "哪一份", "哪个版本", "是否一致", "是否相同", "不一致", "冲突", "conflict", "which version"]
+        return comparisonTerms.contains(where: normalized.contains)
     }
 
     private static let unprioritizedConflictExplanation =
@@ -880,6 +902,52 @@ public actor MeetingAssistant {
             return !markers.isEmpty && markers.allSatisfy { !answer.contains($0) }
         }
         return missing.map(\.text)
+    }
+
+    /// Models occasionally preserve a clear commitment in its source text but
+    /// omit the structured owner/deadline fields. Recover only those fields
+    /// from the same cited utterance; never infer a person or date from an
+    /// unrelated sentence.
+    private static func enrichCommitment(_ proposal: NoteProposal, using utterances: [Utterance]) -> NoteProposal {
+        guard proposal.kind == .action else { return proposal }
+        var enriched = proposal
+        let cited = utterances.filter { proposal.utteranceIDs.contains($0.id) }
+        let commitments = cited.filter { text in
+            ["我负责", "我来", "我会", "由我", "I will ", "I'll "].contains { text.text.localizedCaseInsensitiveContains($0) }
+        }
+        if enriched.ownerUtteranceID == nil { enriched.ownerUtteranceID = commitments.first?.id }
+        if !commitments.isEmpty, let due = enriched.due,
+           !commitments.contains(where: { $0.text.contains(due) && !isQuestionOnly($0.text) }),
+           (due.contains("?") || due.contains("？") || cited.contains { $0.text.contains(due) && isQuestionOnly($0.text) }) {
+            enriched.due = nil
+        }
+        if enriched.due == nil {
+            for speech in commitments {
+                if let quote = extractDeadlineQuote(from: speech.text) {
+                    enriched.due = quote
+                    break
+                }
+            }
+        }
+        return enriched
+    }
+
+    private static func extractDeadlineQuote(from text: String) -> String? {
+        let patterns = [
+            #"(?:[0-9一二三四五六七八九十〇零两]{2,4}年)?[0-9一二三四五六七八九十〇零两]{1,2}月[0-9一二三四五六七八九十〇零两]{1,3}[日号]"#,
+            #"(?:本|下|上)?(?:周|星期)[一二三四五六日天](?:上午|中午|下午|晚上)?(?:之前|以前|前|截止)?"#,
+            #"(?:本|下|上)周末(?:之前|以前|前|截止)?"#,
+            #"(?:今天|明天|后天|月底|月末|本月底|下月底)(?:之前|以前|前|截止)?"#,
+            #"[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}"#
+        ]
+        for pattern in patterns {
+            guard let expression = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(text.startIndex..., in: text)
+            if let match = expression.firstMatch(in: text, range: range), let result = Range(match.range, in: text) {
+                return String(text[result])
+            }
+        }
+        return nil
     }
 
     private static func extractDateMarkers(from text: String) -> [String] {
