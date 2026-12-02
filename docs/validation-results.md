@@ -136,6 +136,7 @@ Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次
 - 声纹真实模型固定仓库修订 `556fc52a13327837688f02289457cded017802e9`，使用本机系统合成语音，无麦克风、无真实联系人。复现：`python3 scripts/prepare-speaker-fixtures.py --language chinese`，再 `sh scripts/check-speakers.sh`；英文选择 `--language english`，再 `sh scripts/check-speakers.sh daniel-a daniel-b samantha-a`。系统语音服务受限时可能生成零帧，准备脚本必须校验时长及非空文件，不能据命令退出码判定成功。
 - [中文初次](validation/speaker-live/chinese-initial.json)与[独立复跑](validation/speaker-live/chinese-repeat.json)一致失败：同声线不同内容 cosine 0.95057，不同声线同内容反而为 0.96688；三段轮换均归到说话人 0，误给同一联系人候选。复跑排除了受限推理服务造成偏差的假设。未根据这一个样本强调阈值，也未掩盖失败。
 - [英文组](validation/speaker-live/english.json)通过有限检查：同声线 0.97826、不同声线 0.88506，轮换为 0/1/0；记忆重开后同声线仅推荐待确认候选，不同声线无候选，忘记后不再匹配。模型热准备约 0.125 秒，25.064 秒混音处理约 0.191 秒；均为合成样例，不代表真实人声或总体质量通过。
+- 2026-12-02 在当前 HEAD 重新生成英文合成夹具并以 `MEETING_SCRIBE_EXPECTED_SPEAKERS=2 sh scripts/check-speakers.sh daniel-a daniel-b samantha-a` 复跑：同声线 0.97826、不同声线 0.88506，轮换仍为 0/1/0；探针通过其有限检查。报告位于 `/private/tmp/meeting-scribe-speaker-check/11E7670A-AED3-4A04-ACBF-C3ACBD76AE90`，只使用系统合成语音，不替代真人声纹验收。
 - 初次中文报告的 modelID 误写 W16A16；核对锁定 SDK 与实际缓存后证实本机默认 segmenter/embedder 均为 W8A16。生产标识已补仓库修订、各子模型及 OS 对应变体；英文报告使用修正标识。旧中文报告原样保留并由本段更正，不能把错误标签当成另一模型实测结果。
 - 新 QA 界面工具再次返回 cgWindowNotFound；精确采样该 QA 进程，主线程正常事件循环。没有据此声称应用已卡死或用户仍锁屏。实际录音授权仍待答复，未启动麦克风或系统采集。
 
