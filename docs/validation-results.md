@@ -30,6 +30,7 @@
 - 红灯→绿灯：`aConflictQuestionRetrievesEvidenceFromEverySelectedDocument` 与 `aConflictAnswerRetainsEveryRelevantSourceWhenTheModelCitesOnlyOne` 覆盖冲突问题的双资料检索和引用完整性；缺少任一来源时降为依据不足并保留全部相关资料。
 - 红灯→绿灯：资料前提不足时仍追加会议时间线原话，避免安全降级文案遮蔽已知日期。
 - 最新命令 `sh scripts/check-assistant.sh qwen2.5:7b` 在隔离端口 `127.0.0.1:19144` 通过，结果目录为 `/private/tmp/meeting-scribe-assistant-check/11FE0E7A-23B5-41FD-9EA2-4BA4E8F5761F`；仅为固定合成夹具，仍需人工语义、延迟和真实会议验收。
+- 当前 HEAD 复跑同一检查仍通过，结果目录为 `/private/tmp/meeting-scribe-assistant-check/7D821E72-9709-44BB-ACED-4436568AAE27`；固定夹具耗时：自主整理 12.05 秒、依据问题 4.14 秒。该耗时不是产品 SLA，真实会议仍需单独测量。
 
 ### 最近一次隔离原生 QA
 
