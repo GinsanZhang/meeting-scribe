@@ -58,6 +58,12 @@ final class MeetingScribeAppDelegate: NSObject, NSApplicationDelegate {
                 finishTermination(sender)
                 return
             }
+            // A settings or export sheet can still own the key window when
+            // preparation reports unsaved work. End those sheets before
+            // presenting the decision alert; otherwise the alert may be
+            // placed behind the sheet and leave the app looking frozen.
+            dismissSheets(from: sender)
+            sender.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "还有内容尚未保存"
@@ -91,6 +97,13 @@ final class MeetingScribeAppDelegate: NSObject, NSApplicationDelegate {
                 sheet.orderOut(nil)
             }
             sender.terminate(nil)
+        }
+    }
+
+    private func dismissSheets(from sender: NSApplication) {
+        for sheet in sender.windows where sheet.sheetParent != nil {
+            sheet.sheetParent?.endSheet(sheet)
+            sheet.orderOut(nil)
         }
     }
 }

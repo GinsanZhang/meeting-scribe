@@ -474,3 +474,7 @@
 ## 真实模型边界护栏补强（168）
 
 本轮先用受控本机 `qwen2.5:7b` 合成检查复现三个缺口：自动纪要把明确承诺字段漏在文本里、冲突问题只保留一份资料引用、资料前提降级文案遮蔽已知会议日期。分别加入红灯测试 `aModelOmittingCommitmentFieldsGetsGroundedOwnerAndDeadline`、`aConflictQuestionRetrievesEvidenceFromEverySelectedDocument`、`aConflictAnswerRetainsEveryRelevantSourceWhenTheModelCitesOnlyOne`，再以领域层保守补全、冲突来源完整保留和时间线追加通过绿灯。完整回归从 165 增至 **168/168**；`sh scripts/check-assistant.sh qwen2.5:7b` 最新限定检查通过。声纹探针仍明确复现中文合成声线无法稳定区分，不纳入通过结论。
+
+## 退出提示与隔离 UI 复测
+
+从设置或导出 sheet 触发退出且存在未保存内容时，先结束遮挡 sheet 再展示 `NSAlert` 保存决策，避免退出提示被 sheet 覆盖导致界面停在“正在停止采集”。新 QA 包重新验证了设置动效说明、录音清理后的音频不可用状态和会议回收站入口；默认键盘访问的焦点循环仍按系统行为保留为后续人工验收项。
