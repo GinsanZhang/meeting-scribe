@@ -9,6 +9,17 @@ public struct SpeakerContact: Identifiable, Codable, Sendable {
 public enum SpeakerLinkScope: Codable, Equatable, Sendable {
     case utterance, meetingSpeaker, selectedUtterances(Set<UUID>)
 }
+public enum SpeakerAssociationError: Error, LocalizedError, Equatable {
+    case unidentifiedGroup
+    public var errorDescription: String? { "这组发言可能包含多个人，请选择当前片段或逐段确认。" }
+}
+
+public extension MeetingRecord {
+    func canAssociateSpeakerGroup(for utterance: Utterance) -> Bool {
+        let id = (utterance.originalSpeaker ?? utterance.speaker).id
+        return id != SpeakerIdentity.unknown.id && !(mode == .online && id == SpeakerIdentity.remote.id)
+    }
+}
 public struct SpeakerAssociationResult: Sendable {
     public let record: MeetingRecord
     public let undoID: UUID
@@ -33,6 +44,53 @@ public struct RememberedVoice: Identifiable, Codable, Sendable {
     public let contactID: UUID
     public let modelID: String
     fileprivate let embedding: [Float]
+}
+
+/// Local mapping only: no audio or biometric embedding is stored here.
+public struct RemoteVoiceReference: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let contactID: UUID
+    public let providerAccount: String
+    public let remoteID: String
+    public let groupID: String
+    public fileprivate(set) var deletionPending: Bool? = nil
+}
+
+public protocol RemoteVoiceDeleting: Sendable {
+    var providerAccount: String { get async }
+    func delete(voiceprintID: String) async throws
+}
+
+public protocol RemoteVoiceEnrolling: RemoteVoiceDeleting {
+    func enroll(samples: [Float], groupID: String, nickname: String) async throws -> String
+}
+
+public struct RemoteVoiceMatch: Equatable, Sendable {
+    public let voiceprintID: String
+    public let score: Double
+    public let requiresConfirmation = true
+    public init(voiceprintID: String, score: Double) { self.voiceprintID = voiceprintID; self.score = score }
+}
+
+public protocol RemoteVoiceMatching: Sendable {
+    var providerAccount: String { get async }
+    func match(samples: [Float], groupID: String) async throws -> [RemoteVoiceMatch]
+}
+
+public struct RemoteVoiceContactCandidate: Sendable {
+    public let contact: SpeakerContact
+    public let score: Double
+    public let requiresConfirmation = true
+}
+
+public enum RemoteVoiceEnrollmentError: LocalizedError, Equatable {
+    case cleanupRequired(providerAccount: String, remoteID: String)
+    public var errorDescription: String? {
+        switch self {
+        case .cleanupRequired(let account, let remoteID):
+            "声纹已在云端创建，但本地保存和自动清理均失败。请在服务账号 \(account) 中检查并删除声纹 \(remoteID)。"
+        }
+    }
 }
 
 public struct VoiceCandidate: Sendable {
@@ -60,10 +118,12 @@ public actor SpeakerDirectory {
         var contacts: [SpeakerContact] = []
         var links: [Link] = []
         var voices: [RememberedVoice]?
+        var remoteVoices: [RemoteVoiceReference]?
     }
     private let file: URL
     private var storage: Storage
     private var committedStorage: Storage
+    private var deletingRemoteVoiceIDs: Set<UUID> = []
 
     public init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -87,6 +147,83 @@ public actor SpeakerDirectory {
     }
 
     public func rememberedVoices() -> [RememberedVoice] { storage.voices ?? [] }
+
+    public func remoteVoices() -> [RemoteVoiceReference] { storage.remoteVoices ?? [] }
+
+    public func remoteVoiceCandidates(samples: [Float], groupID: String, using service: any RemoteVoiceMatching) async throws -> [RemoteVoiceContactCandidate] {
+        let account = await service.providerAccount
+        guard (storage.remoteVoices ?? []).contains(where: {
+            $0.providerAccount == account && $0.groupID == groupID && $0.deletionPending != true && !deletingRemoteVoiceIDs.contains($0.id)
+        }) else { return [] }
+        let matches = try await service.match(samples: samples, groupID: groupID)
+        var scores: [UUID: Double] = [:]
+        for match in matches where match.score.isFinite && (0...100).contains(match.score) {
+            guard let reference = (storage.remoteVoices ?? []).first(where: {
+                $0.providerAccount == account && $0.groupID == groupID && $0.remoteID == match.voiceprintID
+                    && $0.deletionPending != true && !deletingRemoteVoiceIDs.contains($0.id)
+            }) else { continue }
+            scores[reference.contactID] = max(scores[reference.contactID] ?? 0, match.score)
+        }
+        return scores.compactMap { id, score in
+            storage.contacts.first(where: { $0.id == id }).map { RemoteVoiceContactCandidate(contact: $0, score: score) }
+        }.sorted { $0.score == $1.score ? $0.contact.id.uuidString < $1.contact.id.uuidString : $0.score > $1.score }
+    }
+
+    public func enrollRemoteVoice(contactID: UUID, samples: [Float], groupID: String, using service: any RemoteVoiceEnrolling) async throws -> RemoteVoiceReference {
+        guard let contact = storage.contacts.first(where: { $0.id == contactID }) else { throw WorkspaceError.invalidTransition }
+        let account = await service.providerAccount
+        guard !account.isEmpty else { throw WorkspaceError.invalidTransition }
+        let remoteID = try await service.enroll(samples: samples, groupID: groupID, nickname: contact.name)
+        guard !(storage.remoteVoices ?? []).contains(where: { $0.providerAccount == account && $0.remoteID == remoteID }) else {
+            throw WorkspaceError.invalidTransition
+        }
+        do {
+            return try rememberRemoteVoice(contactID: contactID, providerAccount: account, remoteID: remoteID, groupID: groupID)
+        } catch {
+            let originalError = error
+            do { try await service.delete(voiceprintID: remoteID) }
+            catch { throw RemoteVoiceEnrollmentError.cleanupRequired(providerAccount: account, remoteID: remoteID) }
+            throw originalError
+        }
+    }
+
+    public func rememberRemoteVoice(contactID: UUID, providerAccount: String, remoteID: String, groupID: String) throws -> RemoteVoiceReference {
+        guard storage.contacts.contains(where: { $0.id == contactID }),
+              !providerAccount.isEmpty, !remoteID.isEmpty, !groupID.isEmpty,
+              !(storage.remoteVoices ?? []).contains(where: { $0.providerAccount == providerAccount && $0.remoteID == remoteID }) else {
+            throw WorkspaceError.invalidTransition
+        }
+        let voice = RemoteVoiceReference(id: UUID(), contactID: contactID, providerAccount: providerAccount, remoteID: remoteID, groupID: groupID)
+        storage.remoteVoices = (storage.remoteVoices ?? []) + [voice]
+        try persist()
+        return voice
+    }
+
+    public func forgetRemoteVoice(_ id: UUID, using service: any RemoteVoiceDeleting) async throws {
+        guard let voice = (storage.remoteVoices ?? []).first(where: { $0.id == id }),
+              !deletingRemoteVoiceIDs.contains(id) else { throw WorkspaceError.invalidTransition }
+        deletingRemoteVoiceIDs.insert(id)
+        defer { deletingRemoteVoiceIDs.remove(id) }
+        guard await service.providerAccount == voice.providerAccount else { throw WorkspaceError.invalidTransition }
+        if voice.deletionPending != true {
+            guard let index = storage.remoteVoices?.firstIndex(where: { $0.id == id }) else { throw WorkspaceError.invalidTransition }
+            storage.remoteVoices?[index].deletionPending = true
+            try persist()
+        }
+        try await service.delete(voiceprintID: voice.remoteID)
+        storage.remoteVoices = (storage.remoteVoices ?? []).filter { $0.id != id }
+        try persist()
+    }
+
+    /// Only call after the user has independently confirmed deletion in the provider console.
+    public func clearConfirmedDeletedRemoteVoice(_ id: UUID) throws {
+        guard !deletingRemoteVoiceIDs.contains(id),
+              (storage.remoteVoices ?? []).contains(where: { $0.id == id && $0.deletionPending == true }) else {
+            throw WorkspaceError.invalidTransition
+        }
+        storage.remoteVoices = (storage.remoteVoices ?? []).filter { $0.id != id }
+        try persist()
+    }
 
     public func rememberVoice(for contactID: UUID, observation: VoiceObservation) throws -> RememberedVoice {
         guard storage.contacts.contains(where: { $0.id == contactID }) else { throw WorkspaceError.invalidTransition }
@@ -139,6 +276,9 @@ public actor SpeakerDirectory {
     public func associate(_ record: MeetingRecord, utteranceID: UUID, contactID: UUID, scope: SpeakerLinkScope) throws -> SpeakerAssociationResult {
         guard storage.contacts.contains(where: { $0.id == contactID }),
               let utterance = record.utterances.first(where: { $0.id == utteranceID }) else { throw WorkspaceError.invalidTransition }
+        if case .meetingSpeaker = scope, !record.canAssociateSpeakerGroup(for: utterance) {
+            throw SpeakerAssociationError.unidentifiedGroup
+        }
         let group = (utterance.originalSpeaker ?? utterance.speaker).id
         let link = Link(id: UUID(), meetingID: record.id, utteranceID: utteranceID, originalGroup: group, contactID: contactID, scope: scope)
         storage.links.append(link)

@@ -33,11 +33,12 @@ import MeetingScribeCore
     }
 
     let record = await session.record
-    let expected = "本地转录模型未找到。请在设置中检查模型名称和本地模型目录，准备完成后再重试。"
+    let expected = "在线转录服务未返回可用结果。请检查在线服务配置和网络后重试；已保存的录音仍可补转录。"
     #expect(record.phase == .failed)
     #expect(record.failureMessage == expected)
     #expect(await session.errorMessage == expected)
     #expect(await session.preparationStage == .failed)
+    #expect(!expected.contains("本地模型"))
 }
 
 private actor MissingModelRecognizer: SpeechRecognizing {
@@ -261,6 +262,422 @@ actor FixtureRecognizer: SpeechRecognizing {
     }
 }
 
+@Test func aStreamedSpeakerResultIsSavedWithItsOriginalAudio() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let session = RecordingSession(title: "流式录音", mode: .online, capture: capture, recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive)
+    try await session.start()
+    await capture.emit(AudioPacket(samples: [Float](repeating: 0.2, count: 32_000), source: .system, start: 0))
+    let recordID = await session.record.id
+    let clip = Utterance(text: "音频", start: 0, end: 1, source: .system, speaker: .unknown)
+    for _ in 0..<100 {
+        if (try? await archive.audioSamples(for: clip, in: recordID).count) == 16_000 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let streamID = try await session.beginStreamingTranscript(source: .system, at: 0)
+    var stream = OnlineSpeakerStream()
+    try stream.receive(Data(#"{"code":0,"voice_id":"remote","sentences":{"sentence":"远端确认预算。","sentence_type":1,"sentence_id":0,"speaker_id":1,"start_time":0,"end_time":1000}}"#.utf8))
+    try await session.applyStreamingTranscript(stream.sentences, for: streamID)
+    let stopped = await session.stop()
+    let restored = try await archive.load(stopped.id)
+    let utterance = try #require(restored.utterances.first { $0.text == "远端确认预算。" })
+    #expect(utterance.start == 0 && utterance.end == 1)
+    #expect(utterance.speaker.name == "说话人 2")
+    #expect(try await archive.audioSamples(for: utterance, in: stopped.id).first == 0.2)
+}
+
+@Test func streamingDraftUpdatesBeforeTheFinalSentenceWithoutSavingUnconfirmedText() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let session = RecordingSession(title: "实时草稿", mode: .online, capture: capture, recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive)
+    try await session.start()
+    await capture.emit(AudioPacket(samples: [Float](repeating: 0.2, count: 32_000), source: .system, start: 0))
+    let recordID = await session.record.id
+    let clip = Utterance(text: "音频", start: 0, end: 1, source: .system, speaker: .unknown)
+    for _ in 0..<100 {
+        if (try? await archive.audioSamples(for: clip, in: recordID).count) == 16_000 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let track = try await session.beginStreamingTranscript(source: .system, at: 0)
+    var stream = OnlineSpeakerStream()
+    try stream.receive(Data(#"{"code":0,"voice_id":"remote","sentences":{"sentence":"讨论预","sentence_type":0,"sentence_id":0,"speaker_id":-1,"start_time":0,"end_time":500}}"#.utf8))
+    try await session.applyStreamingTranscript(stream.changedSentences, for: track)
+    #expect(await session.streamingDrafts.map(\.text) == ["讨论预"])
+    #expect((try await archive.load(recordID)).utterances.isEmpty)
+    try stream.receive(Data(#"{"code":0,"voice_id":"remote","sentences":{"sentence":"讨论预算。","sentence_type":1,"sentence_id":0,"speaker_id":1,"start_time":0,"end_time":1000}}"#.utf8))
+    try await session.applyStreamingTranscript(stream.changedSentences, for: track)
+    #expect(await session.streamingDrafts.isEmpty)
+    #expect(await session.record.utterances.map(\.text) == ["讨论预算。"])
+    _ = await session.stop()
+}
+
+private struct PreparationGateRecognizerForEmptySpeech: SpeechRecognizing {
+    func prepare() async throws {}
+    func recognize(_ samples: [Float]) async throws -> [RecognizedSpeech] { [] }
+}
+
+@Test(.timeLimit(.minutes(1))) func aSpeakerStreamSendsAudioAndSavesItsResultInTheMeeting() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let session = RecordingSession(title: "流式端到端", mode: .online, capture: capture, recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive)
+    try await session.start()
+    let samples = [Float](repeating: 0.2, count: 16_000)
+    await capture.emit(AudioPacket(samples: samples, source: .system, start: 0))
+    let meetingID = await session.record.id
+    let clip = Utterance(text: "片段", start: 0, end: 1, source: .system, speaker: .unknown)
+    for _ in 0..<100 {
+        if (try? await archive.audioSamples(for: clip, in: meetingID).count) == 16_000 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let socket = EndToEndSpeakerSocket()
+    let connection = OnlineSpeakerConnection(socket: socket, voiceID: "remote")
+    let pacer = FixtureSpeakerPacer()
+    let (packets, continuation) = AsyncStream<AudioPacket>.makeStream()
+    continuation.yield(AudioPacket(samples: samples, source: .system, start: 0))
+    continuation.finish()
+    try await OnlineSpeakerRecordingBridge.run(connection: connection, session: session, source: .system, start: 0, packets: packets, pacer: pacer)
+    #expect(await socket.audioPacketSizes == [6400, 6400, 6400, 6400, 6400])
+    #expect(await pacer.sampleCounts == [3200, 3200, 3200, 3200, 3200])
+    let stopped = await session.stop()
+    let stored = try await archive.load(stopped.id)
+    let utterance = try #require(stored.utterances.first { $0.text == "在线会议发言。" })
+    #expect(utterance.speaker.name == "说话人 1")
+    #expect(try await archive.audioSamples(for: utterance, in: stopped.id).count == 16_000)
+}
+
+private actor EndToEndSpeakerSocket: OnlineSpeakerSocket {
+    private var pending = [#"{"code":0,"voice_id":"remote"}"#]
+    private var waiter: CheckedContinuation<String, Error>?
+    private(set) var audioPacketSizes: [Int] = []
+    func connect() async throws {}
+    func send(_ message: OnlineSpeakerSocketMessage) async throws {
+        switch message {
+        case .binary(let bytes):
+            audioPacketSizes.append(bytes.count)
+            push(#"{"code":0,"voice_id":"remote","sentences":{"sentence_list":[{"sentence":"在线会议发言。","sentence_type":1,"sentence_id":0,"speaker_id":0,"start_time":0,"end_time":1000}]}}"#)
+        case .text:
+            push(#"{"code":0,"voice_id":"remote","final":1}"#)
+        }
+    }
+    private func push(_ value: String) {
+        if let waiter { self.waiter = nil; waiter.resume(returning: value) }
+        else { pending.append(value) }
+    }
+    func receive() async throws -> String {
+        if !pending.isEmpty { return pending.removeFirst() }
+        return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+    func close() async { waiter?.resume(throwing: CancellationError()); waiter = nil }
+}
+
+private actor FixtureSpeakerPacer: OnlineSpeakerPacing {
+    private(set) var sampleCounts: [Int] = []
+    func waitBeforeSending(sampleCount: Int) async throws { sampleCounts.append(sampleCount) }
+}
+
+@Test(.timeLimit(.minutes(1))) func theOnlineBridgePublishesDraftsBeforeItsFinalResult() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let session = RecordingSession(title: "实时在线识别", mode: .online, capture: capture, recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive)
+    try await session.start()
+    let samples = [Float](repeating: 0.2, count: 16_000)
+    await capture.emit(AudioPacket(samples: samples, source: .system, start: 0))
+    let meetingID = await session.record.id
+    let clip = Utterance(text: "片段", start: 0, end: 1, source: .system, speaker: .unknown)
+    for _ in 0..<100 {
+        if (try? await archive.audioSamples(for: clip, in: meetingID).count) == 16_000 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let socket = DraftSpeakerSocket()
+    let (packets, continuation) = AsyncStream<AudioPacket>.makeStream()
+    let connection = OnlineSpeakerConnection(socket: socket, voiceID: "remote")
+    let bridge = Task { try await OnlineSpeakerRecordingBridge.run(connection: connection, session: session, source: .system, start: 0, packets: packets, pacer: FixtureSpeakerPacer()) }
+    continuation.yield(AudioPacket(samples: samples, source: .system, start: 0))
+    for _ in 0..<100 {
+        if await !session.streamingDrafts.isEmpty { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await session.streamingDrafts.map(\.text) == ["在线发言"])
+    #expect(await session.record.utterances.isEmpty)
+    await socket.sendFinal()
+    continuation.finish()
+    try await bridge.value
+    #expect(await session.record.utterances.map(\.text) == ["在线发言完成。"])
+    #expect(await session.streamingDrafts.isEmpty)
+    _ = await session.stop()
+}
+
+private actor DraftSpeakerSocket: OnlineSpeakerSocket {
+    private var pending = [#"{"code":0,"voice_id":"remote"}"#]
+    private var waiter: CheckedContinuation<String, Error>?
+    private var sentDraft = false
+    func connect() async throws {}
+    func send(_ message: OnlineSpeakerSocketMessage) async throws {
+        switch message {
+        case .binary:
+            if !sentDraft { sentDraft = true; push(#"{"code":0,"voice_id":"remote","sentences":{"sentence":"在线发言","sentence_type":0,"sentence_id":0,"speaker_id":-1,"start_time":0,"end_time":500}}"#) }
+        case .text: push(#"{"code":0,"voice_id":"remote","final":1}"#)
+        }
+    }
+    func sendFinal() { push(#"{"code":0,"voice_id":"remote","sentences":{"sentence":"在线发言完成。","sentence_type":1,"sentence_id":0,"speaker_id":0,"start_time":0,"end_time":1000}}"#) }
+    private func push(_ value: String) {
+        if let waiter { self.waiter = nil; waiter.resume(returning: value) } else { pending.append(value) }
+    }
+    func receive() async throws -> String {
+        if !pending.isEmpty { return pending.removeFirst() }
+        return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+    func close() async { waiter?.resume(throwing: CancellationError()); waiter = nil }
+}
+
+@Test(.timeLimit(.minutes(1))) func recordingCanTranscribeSavedAudioThroughAnOnlineSpeakerStream() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = FixtureCapture(packets: [AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: .system, start: 0)])
+    let session = RecordingSession(title: "录音对接在线说话人", mode: .online, capture: capture,
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive, speakerStreamFactory: FixtureOnlineSpeakerFactory())
+    try await session.start()
+    let stopped = await session.stop()
+    let utterance = try #require(stopped.utterances.first { $0.text == "在线会议发言。" })
+    #expect(stopped.phase == .review)
+    #expect(utterance.source == .system && utterance.speaker.name == "说话人 1")
+    #expect(try await archive.audioSamples(for: utterance, in: stopped.id).count == 16_000)
+}
+
+private struct FixtureOnlineSpeakerFactory: OnlineSpeakerConnectionFactory {
+    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+        OnlineSpeakerConnection(socket: EndToEndSpeakerSocket(), voiceID: "remote")
+    }
+}
+
+@Test(.timeLimit(.minutes(1))) func aFailedOnlineSpeakerStreamPreservesAudioAndCreatesARetryableGap() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let packets = [AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: .system, start: 0),
+                   AudioPacket(samples: [Float](repeating: 0.3, count: 16_000), source: .system, start: 1)]
+    let session = RecordingSession(title: "在线流中断", mode: .online, capture: FixtureCapture(packets: packets),
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive, speakerStreamFactory: FailedOnlineSpeakerFactory())
+    try await session.start()
+    let stopped = await session.stop()
+    let issue = try #require(stopped.processingIssues?.first { $0.kind == .transcription })
+    #expect(issue.source == .system && issue.start == 0 && issue.end == 2)
+    let original = Utterance(text: "原音", start: 0, end: 2, source: .system, speaker: .unknown)
+    let audio = try await archive.audioSamples(for: original, in: stopped.id)
+    #expect(audio.count == 32_000 && audio.last == 0.3)
+    let retried = try await archive.retryTranscription(issueID: issue.id, in: stopped.id, recognizer: FixtureRecognizer())
+    #expect(retried.processingIssues?.contains { $0.id == issue.id } == false)
+}
+
+private struct FailedOnlineSpeakerFactory: OnlineSpeakerConnectionFactory {
+    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection { throw URLError(.cannotConnectToHost) }
+}
+
+@Test func aFailedOnlineStreamIsReportedWhileRecordingContinues() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let capture = ControllableCapture()
+    let archive = try MeetingArchive(directory: root)
+    let session = RecordingSession(title: "会中网络中断", mode: .online, capture: capture,
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive, speakerStreamFactory: FailedOnlineSpeakerFactory())
+    try await session.start()
+    await capture.emit(AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: .system, start: 0))
+    for _ in 0..<100 {
+        if await session.errorMessage != nil { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await session.record.phase == .recording)
+    #expect(await session.errorMessage?.contains("系统") == true)
+    #expect(await session.errorMessage?.contains("录音") == true)
+    await capture.emit(AudioPacket(samples: [Float](repeating: 0.3, count: 16_000), source: .system, start: 1))
+    let stopped = await session.stop()
+    let issue = try #require(stopped.processingIssues?.first { $0.kind == .transcription })
+    #expect(issue.start == 0 && issue.end == 2)
+    let audio = Utterance(text: "原音", start: 0, end: 2, source: .system, speaker: .unknown)
+    #expect(try await archive.audioSamples(for: audio, in: stopped.id).count == 32_000)
+}
+
+@Test(.timeLimit(.minutes(1))) func slowOnlineSpeakerServiceCannotAccumulateUnboundedAudioOrLoseRecording() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let packets = (0..<8).map { AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: .system, start: Double($0)) }
+    let session = RecordingSession(title: "在线服务积压", mode: .online, capture: FixtureCapture(packets: packets),
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive,
+        speakerStreamFactory: NeverHandshakesFactory(), streamBufferPacketLimit: 1)
+    try await session.start()
+    let stopped = await session.stop()
+    let issue = try #require(stopped.processingIssues?.first { $0.kind == .transcription })
+    #expect(issue.start == 0 && issue.end == 8)
+    let audio = Utterance(text: "原音", start: 0, end: 8, source: .system, speaker: .unknown)
+    #expect(try await archive.audioSamples(for: audio, in: stopped.id).count == 128_000)
+}
+
+private struct NeverHandshakesFactory: OnlineSpeakerConnectionFactory {
+    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+        OnlineSpeakerConnection(socket: NeverHandshakesSocket(), voiceID: "remote")
+    }
+}
+
+private actor NeverHandshakesSocket: OnlineSpeakerSocket {
+    private var waiter: CheckedContinuation<String, Error>?
+    private var closed = false
+    func connect() async throws {}
+    func send(_ message: OnlineSpeakerSocketMessage) async throws {}
+    func receive() async throws -> String {
+        if closed { throw CancellationError() }
+        return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+    func close() async { closed = true; waiter?.resume(throwing: CancellationError()); waiter = nil }
+}
+
+@Test(.timeLimit(.minutes(1))) func aSilentSpeakerServiceCannotBlockFinishingTheMeeting() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let packet = AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: .system, start: 0)
+    let session = RecordingSession(title: "在线服务无响应", mode: .online, capture: FixtureCapture(packets: [packet]),
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive,
+        speakerStreamFactory: NeverHandshakesFactory(), streamCompletionTimeout: 0.05)
+    try await session.start()
+    let stopped = await session.stop()
+    #expect(stopped.phase == .review)
+    #expect(stopped.processingIssues?.contains { $0.kind == .transcription && $0.end == 1 } == true)
+    let audio = Utterance(text: "原音", start: 0, end: 1, source: .system, speaker: .unknown)
+    #expect(try await archive.audioSamples(for: audio, in: stopped.id).count == 16_000)
+}
+
+@Test func anUnresponsiveStreamCannotDelayFinishingAfterItsDeadline() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let factory = CancellationIgnoringSpeakerFactory()
+    let session = RecordingSession(title: "服务未响应取消", mode: .online, capture: capture,
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive,
+        speakerStreamFactory: factory, streamCompletionTimeout: 0.05)
+    try await session.start()
+    await capture.emit(AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: .system, start: 0))
+    for _ in 0..<100 {
+        if await factory.started { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await factory.started)
+    let start = ContinuousClock.now
+    let stopped = await session.stop()
+    #expect(start.duration(to: .now) < .seconds(1))
+    #expect(stopped.phase == .review)
+    #expect(stopped.processingIssues?.contains { $0.kind == .transcription && $0.start == 0 && $0.end == 1 } == true)
+    let audio = Utterance(text: "原音", start: 0, end: 1, source: .system, speaker: .unknown)
+    #expect(try await archive.audioSamples(for: audio, in: stopped.id).count == 16_000)
+}
+
+private actor CancellationIgnoringSpeakerFactory: OnlineSpeakerConnectionFactory {
+    private(set) var started = false
+    private(set) var sources: Set<AudioSource> = []
+    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+        started = true
+        sources.insert(source)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.resume() }
+        }
+        throw URLError(.timedOut)
+    }
+}
+
+@Test func bothOnlineSourcesShareTheSameFinishingDeadline() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let factory = CancellationIgnoringSpeakerFactory()
+    let session = RecordingSession(title: "双音源收尾", mode: .online, capture: capture,
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: archive,
+        speakerStreamFactory: factory, streamCompletionTimeout: 1)
+    try await session.start()
+    for source in [AudioSource.microphone, .system] {
+        await capture.emit(AudioPacket(samples: [Float](repeating: 0.2, count: 16_000), source: source, start: 0))
+    }
+    for _ in 0..<100 {
+        if await factory.sources.count == 2 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await factory.sources.count == 2)
+    let start = ContinuousClock.now
+    let stopped = await session.stop()
+    #expect(start.duration(to: .now) < .milliseconds(1700))
+    #expect(stopped.phase == .review)
+    #expect(Set((stopped.processingIssues ?? []).filter { $0.kind == .transcription }.map(\.source)) == [.microphone, .system])
+    for source in [AudioSource.microphone, .system] {
+        let clip = Utterance(text: "原音", start: 0, end: 1, source: source, speaker: .unknown)
+        #expect(try await archive.audioSamples(for: clip, in: stopped.id).count == 16_000)
+    }
+}
+
+@Test func anUnconfiguredOnlineSpeakerServiceDoesNotStartCapture() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let capture = CaptureStartCounter()
+    let session = RecordingSession(title: "未配置说话人服务", mode: .online, capture: capture,
+        recognizer: PreparationGateRecognizerForEmptySpeech(), archive: try MeetingArchive(directory: root), speakerStreamFactory: UnconfiguredSpeakerFactory())
+    await #expect(throws: UnconfiguredSpeakerFactory.Error.missingCredentials) { try await session.start() }
+    #expect(await capture.starts == 0)
+    #expect(await session.preparationStage == .failed)
+}
+
+private struct UnconfiguredSpeakerFactory: OnlineSpeakerConnectionFactory {
+    enum Error: Swift.Error { case missingCredentials }
+    func prepare() async throws { throw Error.missingCredentials }
+    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection { throw Error.missingCredentials }
+}
+
+private actor CaptureStartCounter: AudioCapturing {
+    private(set) var starts = 0
+    func start(mode: MeetingMode) async throws -> AsyncThrowingStream<AudioPacket, Error> {
+        starts += 1
+        return AsyncThrowingStream { $0.finish() }
+    }
+    func stop() async {}
+}
+
+@Test(.timeLimit(.minutes(1))) func aSpeakerStreamRejectsGapsRatherThanMisaligningMeetingTime() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let session = RecordingSession(title: "音频缺口", mode: .online, capture: ControllableCapture(), recognizer: PreparationGateRecognizerForEmptySpeech(), archive: try MeetingArchive(directory: root))
+    try await session.start()
+    let connection = OnlineSpeakerConnection(socket: EndToEndSpeakerSocket(), voiceID: "remote")
+    let (packets, continuation) = AsyncStream<AudioPacket>.makeStream()
+    continuation.yield(AudioPacket(samples: [0.1], source: .system, start: 3))
+    continuation.finish()
+    await #expect(throws: OnlineSpeakerRecordingBridge.BridgeError.discontinuousAudio) {
+        try await OnlineSpeakerRecordingBridge.run(connection: connection, session: session, source: .system, start: 0, packets: packets)
+    }
+    #expect(await session.record.utterances.isEmpty)
+    _ = await session.stop()
+}
+
+@Test func aStreamedResultCannotReferenceAudioThatHasNotBeenSaved() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let session = RecordingSession(title: "音频范围校验", mode: .online, capture: ControllableCapture(), recognizer: PreparationGateRecognizerForEmptySpeech(), archive: try MeetingArchive(directory: root))
+    try await session.start()
+    let id = try await session.beginStreamingTranscript(source: .system, at: 0)
+    var stream = OnlineSpeakerStream()
+    try stream.receive(Data(#"{"code":0,"voice_id":"remote","sentences":{"sentence":"尚无原音。","sentence_type":1,"sentence_id":0,"speaker_id":0,"start_time":0,"end_time":1000}}"#.utf8))
+    await #expect(throws: WorkspaceError.invalidUtterance) { try await session.applyStreamingTranscript(stream.sentences, for: id) }
+    #expect(await session.record.utterances.isEmpty)
+    _ = await session.stop()
+}
+
 @Test(.timeLimit(.minutes(1))) func longerAudioContextRevisesEarlierSpeechWithoutChangingItsIdentityOrRepeatingIt() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -400,6 +817,28 @@ private actor MarkedWordsRecognizer: SpeechRecognizing {
     let fullAudio = Utterance(text: "完整原音", start: 0, end: 120, source: .microphone, speaker: .you)
     #expect(try await archive.audioSamples(for: fullAudio, in: stopped.id).count == 1_920_000)
     #expect(stopped.phase == .review)
+}
+
+@Test(.timeLimit(.minutes(1))) func aBacklogWithAnEarlyEighteenSecondWindowAvoidsRepeatingTheTail() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let capture = ControllableCapture()
+    let model = BackloggedMarkedWordsRecognizer()
+    let session = RecordingSession(title: "固定积压边界", mode: .online, capture: capture, recognizer: model, archive: archive)
+    try await session.start()
+    let samples = (0..<120).flatMap { second in [Float](repeating: 0.1 + Float(second) / 100, count: 16_000) }
+    await capture.emit(AudioPacket(samples: Array(samples[0..<288_000]), source: .microphone, start: 0))
+    await model.firstGate.waitUntilStarted()
+    await capture.emit(AudioPacket(samples: Array(samples[288_000...]), source: .microphone, start: 18))
+    await session.stopCapture()
+    await model.firstGate.release()
+    let stopped = await session.stop()
+    let words = stopped.utterances.flatMap { $0.text.split(separator: " ").map(String.init) }
+    let expected = (0..<120).map { "片\($0)" }
+    #expect(words == expected)
+    let sizes = await model.inputSizes
+    #expect(sizes.reduce(0, +) <= 180 * 16_000, "实际输入帧数：\(sizes)")
 }
 
 private actor BackloggedMarkedWordsRecognizer: SpeechRecognizing {
@@ -727,6 +1166,28 @@ actor PreparingCapture: AudioCapturing {
     #expect(audio.first == 0.2)
 }
 
+@Test func missingAudioBetweenPacketsIsVisibleAfterReopeningTheMeeting() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let packets = [
+        AudioPacket(samples: [Float](repeating: 0.1, count: 16_000), source: .microphone, start: 0),
+        AudioPacket(samples: [Float](repeating: 0.3, count: 16_000), source: .microphone, start: 2),
+        AudioPacket(samples: [Float](repeating: 0.2, count: 48_000), source: .system, start: 0)
+    ]
+    let session = RecordingSession(title: "采集数据间断", mode: .online, capture: FixtureCapture(packets: packets), recognizer: FixtureRecognizer(), archive: archive)
+    try await session.start()
+    let stopped = await session.stop()
+    let restored = try await archive.load(stopped.id)
+    let gap = try #require(restored.sourceIssues?.first { $0.source == .microphone })
+    #expect(gap.start == 1 && gap.end == 2)
+    #expect(gap.message.contains("可能"))
+    #expect(restored.sourceIssues?.contains { $0.source == .system } == false)
+    let audio = Utterance(text: "原音", start: 0, end: 3, source: .microphone, speaker: .you)
+    let saved = try await archive.audioSamples(for: audio, in: stopped.id)
+    #expect(saved[0] == 0.1 && saved[16_000] == 0 && saved[32_000] == 0.3)
+}
+
 @Test(.timeLimit(.minutes(1))) func stoppingCaptureSavesAudioWhileTranscriptionIsStillBusy() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -759,6 +1220,51 @@ actor PreparingCapture: AudioCapturing {
     try await session.start()
     let stopped = await session.stop()
     #expect(stopped.utterances.map(\.text) == ["麦克风内容"])
+}
+
+@Test func aRecognizerWithoutWordTimestampsReceivesEachAudioFrameOnlyOnce() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let archive = try MeetingArchive(directory: directory)
+    let samples = (0..<12).flatMap { second in [Float](repeating: Float(second + 1) / 20, count: 16_000) }
+    let recognizer = NonOverlappingRecognizer()
+    let session = RecordingSession(title: "在线分段", mode: .online,
+        capture: FixtureCapture(packets: [AudioPacket(samples: samples, source: .microphone, start: 0)]),
+        recognizer: recognizer, archive: archive)
+    try await session.start()
+    _ = await session.stop()
+    let windows = await recognizer.windows
+    #expect(windows.count == 2)
+    #expect(windows.map { $0.first! } == [0.05, 0.35])
+    #expect(windows.map { $0.last! } == [0.3, 0.6])
+}
+
+@Test func onlineTranscriptionPrefersAQuietBoundaryBeforeTheSixSecondLimit() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let archive = try MeetingArchive(directory: directory)
+    var samples = [Float](repeating: 0.2, count: 192_000)
+    for index in 67_200..<70_400 { samples[index] = 0.0001 }
+    let recognizer = NonOverlappingRecognizer()
+    let session = RecordingSession(title: "停顿分段", mode: .online,
+        capture: FixtureCapture(packets: [AudioPacket(samples: samples, source: .microphone, start: 0)]),
+        recognizer: recognizer, archive: archive)
+    try await session.start()
+    _ = await session.stop()
+    let windows = await recognizer.windows
+    #expect(windows.count == 3)
+    #expect(windows[0][80_000] == 0)
+    #expect(windows[1][3_200] == 0.2)
+}
+
+private actor NonOverlappingRecognizer: SpeechRecognizing {
+    let requiresNonOverlappingWindows = true
+    var windows: [[Float]] = []
+    func prepare() async throws {}
+    func recognize(_ samples: [Float]) async throws -> [RecognizedSpeech] {
+        windows.append(samples)
+        return []
+    }
 }
 
 @Test func overlappingRecognitionWindowsDoNotRepeatTheSameSpeech() async throws {

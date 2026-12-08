@@ -101,13 +101,18 @@ final class NativeAudioCapture: NSObject, AudioCapturing, SCStreamDelegate {
                   let unit = input.audioUnit,
                   AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout.size(ofValue: device))) == noErr else { throw CaptureError.microphoneUnavailable }
         }
+        // Cancel speaker playback leaking into the microphone while keeping
+        // other applications' audio attenuation at the minimum supported level.
+        do {
+            try input.setVoiceProcessingEnabled(true)
+            input.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                    enableAdvancedDucking: false, duckingLevel: .min)
+        } catch {
+            throw NativeCaptureFailure(message: "无法启用麦克风回声消除，请检查音频设备后重试。")
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw CaptureError.microphoneUnavailable }
-        // Ask Core Audio for its hardware/software echo canceller before the
-        // engine starts. Some input-only devices cannot enable voice processing;
-        // in that case recording remains available and the real-device check
-        // still reports that acoustic echo must be validated separately.
-        _ = try? input.setVoiceProcessingEnabled(true)
         let converter = NativePCMConverter()
         // AVAudioNodeTapBlock lacks @Sendable in this SDK. Explicitly prevent the
         // closure from inheriting MainActor: AVFAudio invokes it on its audio queue.
@@ -257,8 +262,8 @@ private final class NativeAudioSink: NSObject, SCStreamOutput, @unchecked Sendab
         // Preserve real pauses while tolerating normal callback scheduling jitter.
         let start = previousEnd.map { observedStart > $0 + 0.25 ? observedStart : $0 } ?? observedStart
         positions[source] = start + duration
-        lock.unlock()
         continuation.yield(AudioPacket(samples: samples, source: source, start: start))
+        lock.unlock()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {

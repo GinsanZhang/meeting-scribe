@@ -4,11 +4,13 @@ import AVFoundation
 public enum ArchiveError: Error, Equatable, LocalizedError {
     case audioUnavailable
     case invalidAudio
+    case invalidRecognition
 
     public var errorDescription: String? {
         switch self {
         case .audioUnavailable: "这段语音尚未保存或已被清理"
         case .invalidAudio: "语音时间范围或音频格式无效"
+        case .invalidRecognition: "转录结果的时间范围无效，原音和未完成标记已保留"
         }
     }
 }
@@ -98,12 +100,17 @@ public actor MeetingArchive {
             let attributes = try? FileManager.default.attributesOfItem(atPath: audioURL(id, source: source).path)
             let end = ((attributes?[.size] as? NSNumber)?.doubleValue ?? 0) / 64_000
             audioDuration = max(audioDuration, end)
-            let start = record.utterances.filter { $0.source == source }.map(\.end).max() ?? 0
+            // A streaming connection can deliver final sentences out of order.
+            // Its latest saved sentence does not prove earlier audio was processed.
+            let streaming = record.recordingSettings?.transcriptionProvider == "tencent"
+            let start = streaming ? 0 : (record.utterances.filter { $0.source == source }.map(\.end).max() ?? 0)
             if end > start + 0.05,
                !(record.processingIssues ?? []).contains(where: { $0.kind == .transcription && $0.source == source && $0.start <= start && $0.end >= end }) {
                 if record.processingIssues == nil { record.processingIssues = [] }
                 record.processingIssues?.append(MeetingProcessingIssue(id: UUID(), kind: .transcription, source: source,
-                    start: start, end: end, message: "上次退出时此区间尚未完成转录，原音已保存，可回听核对。"))
+                    start: start, end: end, message: streaming
+                        ? "上次退出时此区间的转录完整性尚未确认，原音已保存，可回听核对并补转录。"
+                        : "上次退出时此区间尚未完成转录，原音已保存，可回听核对。"))
             }
         }
         let duration = max(audioDuration, record.utterances.map(\.end).max() ?? 0)
@@ -113,6 +120,75 @@ public actor MeetingArchive {
         record.advanceRevision()
         try save(record)
         return record
+    }
+
+    /// Retries a saved gap only after capture has stopped. No changes are
+    /// persisted until every audio window has been recognized successfully.
+    public func retryTranscription(issueID: UUID, in id: UUID, recognizer: any SpeechRecognizing) async throws -> MeetingRecord {
+        let initial = try load(id)
+        guard [.review, .archived].contains(initial.phase), initial.audioRemovedAt == nil,
+              let issue = initial.processingIssues?.first(where: { $0.id == issueID && $0.kind == .transcription }),
+              issue.start.isFinite, issue.end.isFinite, issue.start >= 0, issue.end > issue.start,
+              issue.end < Double(Int64.max / 64_000) else {
+            throw WorkspaceError.invalidTransition
+        }
+        try await recognizer.prepare()
+        var recovered: [Utterance] = []
+        let firstFrame = Int((issue.start * 16_000).rounded())
+        let finalFrame = Int((issue.end * 16_000).rounded())
+        guard finalFrame > firstFrame else { throw ArchiveError.invalidAudio }
+        let covered = initial.utterances.compactMap { utterance -> Range<Int>? in
+            guard utterance.source == issue.source, utterance.start.isFinite, utterance.end.isFinite,
+                  utterance.end > issue.start, utterance.start < issue.end else { return nil }
+            let start = Int((max(issue.start, utterance.start) * 16_000).rounded())
+            let end = Int((min(issue.end, utterance.end) * 16_000).rounded())
+            return end > start ? start..<end : nil
+        }.sorted { $0.lowerBound < $1.lowerBound }
+        var cursor = firstFrame
+        var uncovered: [Range<Int>] = []
+        for range in covered {
+            if range.lowerBound > cursor { uncovered.append(cursor..<range.lowerBound) }
+            cursor = max(cursor, range.upperBound)
+        }
+        if cursor < finalFrame { uncovered.append(cursor..<finalFrame) }
+        for range in uncovered {
+          var startFrame = range.lowerBound
+          while startFrame < range.upperBound {
+            try Task.checkCancellation()
+            let start = Double(startFrame) / 16_000
+            let candidateEnd = min(range.upperBound, startFrame + 96_000)
+            let clip = Utterance(text: "", start: start, end: Double(candidateEnd) / 16_000, source: issue.source, speaker: .unknown)
+            let candidate = try audioSamples(for: clip, in: id)
+            let count = TranscriptionWindowing.quietBoundary(in: candidate)
+            let samples = Array(candidate.prefix(count))
+            let end = Double(startFrame + count) / 16_000
+            let results = try await recognizer.recognize(samples)
+            for result in results {
+                let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard result.start.isFinite, result.end.isFinite, result.start >= 0,
+                      result.end > result.start, result.end <= end - start + 0.05 else {
+                    throw ArchiveError.invalidRecognition
+                }
+                guard !text.isEmpty else { continue }
+                let begin = start + max(0, result.start)
+                let finish = min(end, start + result.end)
+                guard finish > begin else { continue }
+                let speaker: SpeakerIdentity = initial.mode == .online ? (issue.source == .microphone ? .you : .remote) : .unknown
+                recovered.append(Utterance(text: text, start: begin, end: finish, source: issue.source, speaker: speaker))
+            }
+            startFrame += count
+          }
+        }
+        try Task.checkCancellation()
+        var current = try load(id)
+        guard current.revision == initial.revision, current.audioRemovedAt == nil,
+              current.processingIssues?.contains(where: { $0.id == issueID }) == true else { throw WorkspaceError.invalidTransition }
+        current.utterances.append(contentsOf: recovered)
+        current.utterances.sort { $0.start < $1.start }
+        current.processingIssues?.removeAll { $0.id == issueID }
+        current.advanceRevision()
+        try save(current)
+        return current
     }
 
     public func finalize(_ id: UUID, projectID: UUID? = nil) throws -> MeetingRecord {

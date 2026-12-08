@@ -5,6 +5,10 @@ extension NoteKind {
     var title: String {
         switch self { case .topic: "当前议题"; case .decision: "已达成共识"; case .action: "待办事项"; case .openQuestion: "未决问题" }
     }
+    var symbol: String {
+        switch self { case .topic: "square.stack.3d.up"; case .decision: "checkmark.circle"; case .action: "doc.text"; case .openQuestion: "questionmark.circle" }
+    }
+    var accent: Color { self == .openQuestion ? .orange : .teal }
 }
 
 struct EvidenceSelection: Identifiable {
@@ -29,7 +33,9 @@ struct MinutesPane: View {
                     let notes = state.notes.filter { $0.kind == kind }
                     if !notes.isEmpty {
                         VStack(alignment: .leading, spacing: 9) {
-                            Text(kind.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.teal)
+                            Label(kind.title, systemImage: kind.symbol)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(kind.accent)
                             ForEach(notes) { note in
                                 VStack(alignment: .leading, spacing: 7) {
                                     Text(note.text).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled)
@@ -47,7 +53,10 @@ struct MinutesPane: View {
                                         Text("负责人：\(record.speechEvidence(for: note.ownerUtteranceID).utterance?.speaker.name ?? "待确认") · 期限：\(note.due ?? "待确认") · \(note.isCompleted ? "已完成" : "未完成")")
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(kind == .decision ? 0 : 11)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(noteBackground(for: kind), in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
                     }
@@ -56,6 +65,15 @@ struct MinutesPane: View {
         }
         .sheet(item: $editing) { note in NoteEditor(session: session, record: record, note: note) }
         .sheet(item: $evidence) { EvidenceSheet(session: session, record: record, selection: $0) }
+    }
+
+    private func noteBackground(for kind: NoteKind) -> Color {
+        switch kind {
+        case .topic: Color.teal.opacity(0.09)
+        case .decision: .clear
+        case .action: Color.white.opacity(0.65)
+        case .openQuestion: Color.orange.opacity(0.08)
+        }
     }
 }
 

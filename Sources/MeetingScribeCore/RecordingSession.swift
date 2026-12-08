@@ -1,5 +1,51 @@
 import Foundation
 
+private final class StreamCompletionRace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Bool?
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private var tasks: [Task<Void, Never>] = []
+
+    func install(_ continuation: CheckedContinuation<Bool, Never>) {
+        let ready = lock.withLock { () -> Bool? in
+            if let result { return result }
+            self.continuation = continuation
+            return nil
+        }
+        if let ready { continuation.resume(returning: ready) }
+    }
+
+    func add(_ task: Task<Void, Never>) {
+        let finished = lock.withLock { () -> Bool in
+            if result != nil { return true }
+            tasks.append(task)
+            return false
+        }
+        if finished { task.cancel() }
+    }
+
+    func finish(_ value: Bool) {
+        let pending = lock.withLock { () -> (CheckedContinuation<Bool, Never>?, [Task<Void, Never>])? in
+            guard result == nil else { return nil }
+            result = value
+            let pending = (continuation, tasks)
+            continuation = nil
+            tasks = []
+            return pending
+        }
+        guard let pending else { return }
+        pending.1.forEach { $0.cancel() }
+        pending.0?.resume(returning: value)
+    }
+}
+
+public struct StreamingTranscriptDraft: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let source: AudioSource
+    public let start: TimeInterval
+    public let text: String
+}
+
 public struct AudioPacket: Sendable {
     public let samples: [Float]
     public let source: AudioSource
@@ -72,17 +118,23 @@ public struct MeetingProcessingIssue: Identifiable, Codable, Sendable {
     public let start: TimeInterval
     public let end: TimeInterval
     public let message: String
+
+    public init(id: UUID, kind: MeetingProcessingKind, source: AudioSource, start: TimeInterval, end: TimeInterval, message: String) {
+        self.id = id; self.kind = kind; self.source = source; self.start = start; self.end = end; self.message = message
+    }
 }
 
 /// External model boundary; production and test engines return the same domain results.
 public protocol SpeechRecognizing: Sendable {
     var contextLookback: TimeInterval { get async }
+    var requiresNonOverlappingWindows: Bool { get async }
     func prepare() async throws
     func recognize(_ samples: [Float]) async throws -> [RecognizedSpeech]
 }
 
 public extension SpeechRecognizing {
     var contextLookback: TimeInterval { get async { 0 } }
+    var requiresNonOverlappingWindows: Bool { get async { false } }
 }
 
 public enum RecordingSaveState: Equatable, Sendable {
@@ -118,10 +170,27 @@ public actor RecordingSession {
     private var workspace: MeetingWorkspace
     private let capture: any AudioCapturing
     private let recognizer: any SpeechRecognizing
+    private var windowStepFrames = 80_000
     private let archive: MeetingArchive
     private let speakerAnalyzer: (any SpeakerAnalyzing)?
+    private let speakerStreamFactory: (any OnlineSpeakerConnectionFactory)?
+    private let streamBufferPacketLimit: Int
+    private let streamCompletionTimeout: TimeInterval
+    private struct StreamWorker {
+        let start: TimeInterval
+        let input: AsyncStream<AudioPacket>.Continuation
+        let task: Task<Bool, Never>
+    }
+    private var streamWorkers: [AudioSource: StreamWorker] = [:]
     private var speakerTracker = MeetingSpeakerTracker()
     private var voiceObservations: [UUID: VoiceObservation] = [:]
+    private struct StreamingTrack {
+        let source: AudioSource
+        let start: TimeInterval
+        var integrator: StreamingTranscriptIntegrator
+        var drafts: [Int: StreamingTranscriptDraft] = [:]
+    }
+    private var streamingTracks: [UUID: StreamingTrack] = [:]
     private var captureTask: Task<Void, Never>?
     private var sourceEventTask: Task<Void, Never>?
     private var task: Task<Void, Never>?
@@ -131,6 +200,7 @@ public actor RecordingSession {
     private var cancelled = false
     private var observers: [UUID: AsyncStream<MeetingRecord>.Continuation] = [:]
     private var meters: [UUID: AsyncStream<[AudioSource: Float]>.Continuation] = [:]
+    private var draftObservers: [UUID: AsyncStream<[StreamingTranscriptDraft]>.Continuation] = [:]
     private var inputLevels: [AudioSource: Float] = [:]
     private var savedRevision = -1
     private var savingOperations = 0
@@ -151,7 +221,64 @@ public actor RecordingSession {
     }
 
     public var record: MeetingRecord { workspace.record }
+    public var streamingDrafts: [StreamingTranscriptDraft] {
+        streamingTracks.values.flatMap { $0.drafts.values }.sorted {
+            $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start
+        }
+    }
     public func voiceObservation(for utteranceID: UUID) -> VoiceObservation? { voiceObservations[utteranceID] }
+
+    /// Registers one connection's stream-local labels. Audio is still saved by
+    /// captureAudio before a caller can attach transcript results to it.
+    public func beginStreamingTranscript(source: AudioSource, at start: TimeInterval) throws -> UUID {
+        guard [.recording, .finishing].contains(workspace.record.phase), start.isFinite, start >= 0 else { throw WorkspaceError.invalidTransition }
+        let id = UUID()
+        streamingTracks[id] = StreamingTrack(source: source, start: start,
+            integrator: StreamingTranscriptIntegrator(source: source, streamStart: start, mode: workspace.record.mode))
+        return id
+    }
+
+    public func applyStreamingTranscript(_ sentences: [OnlineSpeakerStream.Sentence], for id: UUID) async throws {
+        guard [.recording, .finishing].contains(workspace.record.phase), var track = streamingTracks[id] else {
+            throw WorkspaceError.invalidTransition
+        }
+        let audioEnd = Double(tracks[track.source]?.endFrame ?? 0) / 16_000
+        guard sentences.filter(\.isFinal).allSatisfy({ track.start + $0.end <= audioEnd + 0.001 }) else {
+            throw WorkspaceError.invalidUtterance
+        }
+        try track.integrator.apply(sentences, to: &workspace)
+        for sentence in sentences {
+            if sentence.isFinal || sentence.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                track.drafts[sentence.id] = nil
+            } else {
+                track.drafts[sentence.id] = StreamingTranscriptDraft(id: "\(id.uuidString)-\(sentence.id)", source: track.source,
+                    start: track.start + sentence.start, text: sentence.text)
+            }
+        }
+        streamingTracks[id] = track
+        draftObservers.values.forEach { $0.yield(streamingDrafts) }
+        if sentences.contains(where: \.isFinal) {
+            try await persistCurrent()
+            publish()
+        }
+    }
+
+    public func streamingDraftUpdates() -> AsyncStream<[StreamingTranscriptDraft]> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<[StreamingTranscriptDraft]>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        continuation.yield(streamingDrafts)
+        if [.review, .archived, .cancelled, .failed].contains(workspace.record.phase) { continuation.finish() }
+        else {
+            draftObservers[id] = continuation
+            continuation.onTermination = { @Sendable [weak self] _ in Task { await self?.removeDraftObserver(id) } }
+        }
+        return stream
+    }
+
+    public func endStreamingTranscript(_ id: UUID) {
+        guard streamingTracks.removeValue(forKey: id) != nil else { return }
+        draftObservers.values.forEach { $0.yield(streamingDrafts) }
+    }
 
     public func meterUpdates() -> AsyncStream<[AudioSource: Float]> {
         let id = UUID()
@@ -185,12 +312,15 @@ public actor RecordingSession {
         return stream
     }
 
-    public init(title: String, mode: MeetingMode, capture: any AudioCapturing, recognizer: any SpeechRecognizing, archive: MeetingArchive, speakerAnalyzer: (any SpeakerAnalyzing)? = nil, recordingSettings: MeetingRecordingSettings? = nil) {
+    public init(title: String, mode: MeetingMode, capture: any AudioCapturing, recognizer: any SpeechRecognizing, archive: MeetingArchive, speakerAnalyzer: (any SpeakerAnalyzing)? = nil, recordingSettings: MeetingRecordingSettings? = nil, speakerStreamFactory: (any OnlineSpeakerConnectionFactory)? = nil, streamBufferPacketLimit: Int = 128, streamCompletionTimeout: TimeInterval = 30) {
         workspace = MeetingWorkspace(title: title, mode: mode, recordingSettings: recordingSettings)
         self.capture = capture
         self.recognizer = recognizer
         self.archive = archive
         self.speakerAnalyzer = speakerAnalyzer
+        self.speakerStreamFactory = speakerStreamFactory
+        self.streamBufferPacketLimit = max(1, min(1024, streamBufferPacketLimit))
+        self.streamCompletionTimeout = streamCompletionTimeout.isFinite && streamCompletionTimeout > 0 ? min(streamCompletionTimeout, 300) : 30
     }
 
     public func start() async throws {
@@ -201,10 +331,12 @@ public actor RecordingSession {
             try workspace.beginPreparation()
             preparationStage = .transcriptionModel
             publish()
-            try await recognizer.prepare()
+            if let speakerStreamFactory { try await speakerStreamFactory.prepare() }
+            else { try await recognizer.prepare() }
             let lookback = await recognizer.contextLookback
             lookbackFrames = lookback.isFinite ? Int(min(24, max(0, lookback)) * 16_000) : 0
-            if workspace.record.mode == .inPerson {
+            windowStepFrames = await recognizer.requiresNonOverlappingWindows ? 96_000 : 80_000
+            if workspace.record.mode == .inPerson && speakerStreamFactory == nil {
                 preparationStage = .speakerModel
                 publish()
                 try await speakerAnalyzer?.prepare()
@@ -291,16 +423,57 @@ public actor RecordingSession {
         do {
             for try await packet in stream {
                 try await archive.appendAudio(packet.samples, source: packet.source, at: packet.start, to: workspace.record.id)
+                if !packet.samples.isEmpty, let previous = tracks[packet.source] {
+                    let startFrame = Int((packet.start * 16_000).rounded())
+                    if startFrame > previous.endFrame + 4_000 {
+                        workspace.captureGap(source: packet.source, start: Double(previous.endFrame) / 16_000,
+                                             end: Double(startFrame) / 16_000)
+                        publish()
+                    }
+                }
                 if !packet.samples.isEmpty {
                     inputLevels[packet.source] = Float(sqrt(packet.samples.reduce(Double(0)) { $0 + Double($1) * Double($1) } / Double(packet.samples.count)))
                     meters.values.forEach { $0.yield(inputLevels) }
                 }
                 var progress = tracks[packet.source] ?? TrackProgress()
                 progress.endFrame = max(progress.endFrame, Int((packet.start * 16_000).rounded()) + packet.samples.count)
+                if let factory = speakerStreamFactory {
+                    tracks[packet.source] = progress
+                    if streamWorkers[packet.source] == nil {
+                        let (input, continuation) = AsyncStream<AudioPacket>.makeStream(bufferingPolicy: .bufferingOldest(streamBufferPacketLimit))
+                        let source = packet.source
+                        let start = packet.start
+                        let worker = Task { [self] in
+                            defer { continuation.finish() }
+                            do {
+                                try Task.checkCancellation()
+                                let connection = try await factory.makeConnection(for: source)
+                                try await OnlineSpeakerRecordingBridge.run(connection: connection, session: self, source: source, start: start, packets: input)
+                                return true
+                            } catch {
+                                reportStreamingFailure(source: source)
+                                return false
+                            }
+                        }
+                        streamWorkers[source] = StreamWorker(start: start, input: continuation, task: worker)
+                    }
+                    if let worker = streamWorkers[packet.source], case .dropped = worker.input.yield(packet) {
+                        worker.input.finish()
+                        worker.task.cancel()
+                    }
+                    continue
+                }
                 while progress.nextFrame + 96_000 <= progress.endFrame {
-                    jobs.yield(Window(source: packet.source, startFrame: max(0, progress.nextFrame - lookbackFrames), endFrame: progress.nextFrame + 96_000))
-                    progress.scheduledEnd = progress.nextFrame + 96_000
-                    progress.nextFrame += 80_000
+                    var endFrame = progress.nextFrame + 96_000
+                    if windowStepFrames == 96_000 {
+                        let clip = Utterance(text: "", start: Double(progress.nextFrame) / 16_000,
+                                             end: Double(endFrame) / 16_000, source: packet.source, speaker: .unknown)
+                        let samples = try await archive.audioSamples(for: clip, in: workspace.record.id)
+                        endFrame = progress.nextFrame + TranscriptionWindowing.quietBoundary(in: samples)
+                    }
+                    jobs.yield(Window(source: packet.source, startFrame: max(0, progress.nextFrame - lookbackFrames), endFrame: endFrame))
+                    progress.scheduledEnd = endFrame
+                    progress.nextFrame = windowStepFrames == 96_000 ? endFrame : progress.nextFrame + windowStepFrames
                 }
                 tracks[packet.source] = progress
             }
@@ -309,11 +482,12 @@ public actor RecordingSession {
             workspace.recordingInterrupted(error.localizedDescription)
             await capture.stop()
         }
+        for worker in streamWorkers.values { worker.input.finish() }
         if workspace.record.phase == .recording { try? workspace.requestStop(at: Date()) }
         finishMeters()
         publish()
         await saveProgress()
-        for source in [AudioSource.microphone, .system] {
+        for source in [AudioSource.microphone, .system] where speakerStreamFactory == nil {
             if let progress = tracks[source], progress.endFrame > progress.scheduledEnd {
                 jobs.yield(Window(source: source, startFrame: max(0, progress.nextFrame - lookbackFrames), endFrame: progress.endFrame))
             }
@@ -328,7 +502,7 @@ public actor RecordingSession {
             if lookbackFrames > 0 {
                 let processed = processedEnds[scheduled.source] ?? 0
                 guard scheduled.endFrame > processed else { continue }
-                if let available = tracks[scheduled.source]?.endFrame, available > scheduled.endFrame + 80_000 {
+                if let available = tracks[scheduled.source]?.endFrame, available > scheduled.endFrame {
                     let end = min(available, max(scheduled.endFrame, processed + max(80_000, lookbackFrames)))
                     window = Window(source: scheduled.source, startFrame: max(0, end - 96_000 - lookbackFrames), endFrame: end)
                 }
@@ -420,9 +594,43 @@ public actor RecordingSession {
             }
             publish()
         }
+        let workers = streamWorkers.map { (source: $0.key, start: $0.value.start, task: $0.value.task) }
+        let timeout = streamCompletionTimeout
+        let outcomes = await withTaskGroup(of: (AudioSource, TimeInterval, Bool).self) { group in
+            for worker in workers {
+                group.addTask { (worker.source, worker.start, await Self.waitForStream(worker.task, timeout: timeout)) }
+            }
+            var results: [(AudioSource, TimeInterval, Bool)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+        for (source, start, succeeded) in outcomes {
+            if !succeeded, let progress = tracks[source] {
+                let end = Double(progress.endFrame) / 16_000
+                if end > start {
+                    workspace.processingFailed(MeetingProcessingIssue(id: UUID(), kind: .transcription, source: source,
+                        start: start, end: end, message: "在线说话人识别中断，原始录音已保存，可稍后补转录。"))
+                }
+            }
+        }
         if workspace.record.phase == .finishing { try? workspace.complete() }
         await saveProgress()
         publish(finish: true)
+    }
+
+    private static func waitForStream(_ task: Task<Bool, Never>, timeout: TimeInterval) async -> Bool {
+        let race = StreamCompletionRace()
+        return await withCheckedContinuation { continuation in
+            race.install(continuation)
+            race.add(Task { race.finish(await task.value) })
+            race.add(Task {
+                do {
+                    try await Task.sleep(for: .seconds(timeout))
+                    task.cancel()
+                    race.finish(false)
+                } catch { /* The stream completed before the deadline. */ }
+            })
+        }
     }
 
     private func identifiedSpeech(_ results: [RecognizedSpeech], activities: [SpeakerActivity], identities: [Int: SpeakerIdentity]) -> [(RecognizedSpeech, SpeakerIdentity)] {
@@ -456,6 +664,11 @@ public actor RecordingSession {
             if shouldFinish { observer.finish() }
         }
         if shouldFinish { observers.removeAll() }
+        if finish {
+            for key in streamingTracks.keys { streamingTracks[key]?.drafts.removeAll() }
+            draftObservers.values.forEach { $0.yield([]); $0.finish() }
+            draftObservers.removeAll()
+        }
     }
 
     private func persistCurrent() async throws {
@@ -486,6 +699,13 @@ public actor RecordingSession {
     }
 
     private func removeMeter(_ id: UUID) { meters[id] = nil }
+    private func removeDraftObserver(_ id: UUID) { draftObservers[id] = nil }
+    private func reportStreamingFailure(source: AudioSource) {
+        guard workspace.record.phase == .recording else { return }
+        let name = source == .microphone ? "麦克风" : "系统声音"
+        errorMessage = "\(name)的在线转录已中断，录音仍在继续。结束会议后可对未完成的片段重新转录。"
+        publish()
+    }
     private func finishMeters() {
         inputLevels = [.microphone: 0, .system: 0]
         meters.values.forEach { $0.yield(inputLevels); $0.finish() }

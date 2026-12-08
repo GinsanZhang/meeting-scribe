@@ -392,16 +392,17 @@ public actor MeetingAssistant {
         state.processedSpeech = nil
         generation = UUID()
         cancelQuestion()
-        for index in state.conversation.indices where state.conversation[index].status == .ready {
+        for index in state.conversation.indices where state.conversation[index].status == .ready || state.conversation[index].status == .insufficientEvidence {
             state.conversation[index].status = .stale
         }
-        for index in state.assistance.indices where state.assistance[index].status == .ready || state.assistance[index].status == .preparing {
+        for index in state.assistance.indices where state.assistance[index].status == .ready || state.assistance[index].status == .preparing || state.assistance[index].status == .insufficientEvidence {
             state.assistance[index].status = .stale
         }
         state.revision += 1
     }
 
-    public func cancelQuestion() {
+    public func cancelQuestion(requestID: UUID? = nil) {
+        guard requestID == nil || requestID == questionGeneration else { return }
         state.revision += 1
         questionGeneration = UUID()
         for index in state.conversation.indices where state.conversation[index].status == .preparing {
@@ -410,25 +411,26 @@ public actor MeetingAssistant {
     }
 
     public func refreshKnowledgeSources() async {
-        for answer in state.conversation where answer.status == .ready {
+        for answer in state.conversation where answer.status == .ready || answer.status == .insufficientEvidence {
             guard !(await knowledgeIsCurrent(answer.knowledge)) else { continue }
-            if let index = state.conversation.firstIndex(where: { $0.id == answer.id && $0.status == .ready && $0.knowledge == answer.knowledge }) {
+            if let index = state.conversation.firstIndex(where: { $0.id == answer.id && $0.status == answer.status && $0.knowledge == answer.knowledge }) {
                 state.conversation[index].status = .stale
                 state.revision += 1
             }
         }
-        for card in state.assistance where card.status == .ready {
+        for card in state.assistance where card.status == .ready || card.status == .insufficientEvidence || card.status == .resolved {
             guard !(await knowledgeIsCurrent(card.knowledge)) else { continue }
-            if let index = state.assistance.firstIndex(where: { $0.id == card.id && $0.status == .ready && $0.knowledge == card.knowledge }) {
+            if let index = state.assistance.firstIndex(where: { $0.id == card.id && $0.status == card.status && $0.knowledge == card.knowledge }) {
                 state.assistance[index].status = .stale
                 state.revision += 1
             }
         }
     }
 
-    public func ask(_ text: String, in meeting: MeetingRecord, selectedUtteranceID: UUID? = nil) async {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    public func ask(_ text: String, in meeting: MeetingRecord, selectedUtteranceID: UUID? = nil, requestID: UUID? = nil) async {
+        guard !Task.isCancelled, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         cancelQuestion()
+        if let requestID { questionGeneration = requestID }
         let request = questionGeneration
         let sourcesAtRequest = sourceRevision
         let id = UUID()
@@ -458,6 +460,9 @@ public actor MeetingAssistant {
                 let missingKnowledgeCitation = answer.status == .ready && knowledgeCitationRequired && answer.passageIDs.isEmpty
                 let missingKnowledgeConditions = knowledgeCitationRequired
                     ? Self.missingKnowledgeConditions(in: answer.text, sources: knowledge.map(\.text)) : []
+                let unverifiedInsufficientConclusion = answer.status == .insufficientEvidence && knowledgeCitationRequired
+                    && (Self.hasUnverifiedKnowledgeConclusion(answer.text, question: text)
+                        || Self.containsDefinitiveNegativeDecision(answer.text))
                 let sourceTexts = evidence.map(\.text) + knowledge.map(\.text)
                 let unsupportedConflictSelection = Self.selectsUnprioritizedConflict(answer.text, question: text, sources: sourceTexts)
                 let conflictSources = Self.requiresMultipleKnowledgeSources(for: text, knowledge: knowledge)
@@ -469,19 +474,24 @@ public actor MeetingAssistant {
                 let unresolvedKnowledgeConditions = answer.status == .ready && knowledgeCitationRequired
                     && Self.leavesKnowledgeConditionsUnresolved(answer.text)
                 let missingTimelineFacts = Self.missingTimelineFacts(for: text, answer: answer.text, evidence: evidence)
+                let alteredDates = Self.alteredDateSources(in: answer.text, evidence: evidence)
                 let valid = referencesValid && hasEvidence && (answer.status != .ready || topicMatches) && !unsupportedConflictSelection
-                    && !missingKnowledgeCitation && !conflictEvidenceGap && missingKnowledgeConditions.isEmpty && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty
+                    && !missingKnowledgeCitation && !conflictEvidenceGap && missingKnowledgeConditions.isEmpty && !unresolvedKnowledgeConditions && missingTimelineFacts.isEmpty && alteredDates.isEmpty
                 let explainsMissingEvidence = referencesValid && answer.status == .insufficientEvidence
                     && !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 var safeText: String
-                if !topicMatches {
+                if !alteredDates.isEmpty {
+                    safeText = Self.alteredDateExplanation(alteredDates)
+                } else if !topicMatches {
                     safeText = Self.missingTopicExplanation(for: text)
+                } else if unverifiedInsufficientConclusion {
+                    safeText = "现有记录不足以确定结论，请核对所引用资料中的条件及现场进展。"
                 } else if missingKnowledgeCitation {
                     safeText = "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
                 } else if conflictEvidenceGap {
-                    safeText = Self.unprioritizedConflictExplanation
+                    safeText = Self.comparisonNeedsReview(knowledge)
                 } else if unsupportedConflictSelection {
-                    safeText = Self.unprioritizedConflictExplanation
+                    safeText = conflictSources ? Self.comparisonNeedsReview(knowledge) : Self.unprioritizedConflictExplanation
                 } else if !missingKnowledgeConditions.isEmpty {
                     safeText = Self.missingKnowledgeConditionExplanation(missingKnowledgeConditions, sources: knowledge.map(\.text))
                 } else {
@@ -494,19 +504,23 @@ public actor MeetingAssistant {
                         safeText += "\n相关会议原话（请核对）：\n" + timeline
                     }
                 }
-                state.conversation[index].text = !topicMatches || missingKnowledgeCitation || !missingKnowledgeConditions.isEmpty || unsupportedConflictSelection
-                    || conflictEvidenceGap || unresolvedKnowledgeConditions || !missingTimelineFacts.isEmpty || valid || explainsMissingEvidence
+                state.conversation[index].text = !topicMatches || unverifiedInsufficientConclusion || missingKnowledgeCitation || !missingKnowledgeConditions.isEmpty || unsupportedConflictSelection
+                    || conflictEvidenceGap || unresolvedKnowledgeConditions || !missingTimelineFacts.isEmpty || !alteredDates.isEmpty || valid || explainsMissingEvidence
                     ? safeText : "缺少可核对的来源，请补充资料或确认现场信息。"
                 state.conversation[index].status = valid && answer.status == .ready ? .ready : .insufficientEvidence
-                if valid && !currentKnowledge { state.conversation[index].status = .stale }
+                // A response can be insufficient evidence and still carry old
+                // passages. Once the cited knowledge changed during generation,
+                // that result must be reviewed regardless of its answer status.
+                if !currentKnowledge { state.conversation[index].status = .stale }
                 if valid && question.selectionRequiresReview { state.conversation[index].status = .stale }
                 let requestSources = Dictionary(evidence.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
                 if valid && sourceRevision != sourcesAtRequest && answer.utteranceIDs.contains(where: { latestSpeech[$0] != requestSources[$0] }) {
                     state.conversation[index].status = .stale
                 }
-                state.conversation[index].utteranceIDs = answer.utteranceIDs.filter { available.contains($0) }
-                state.conversation[index].knowledge = conflictEvidenceGap ? knowledge : knowledge.filter { answer.passageIDs.contains($0.id) }
-                state.conversation[index].sourceTexts = Dictionary(evidence.filter { answer.utteranceIDs.contains($0.id) }.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
+                let citedIDs = Set(answer.utteranceIDs.filter { available.contains($0) } + alteredDates.map(\.id))
+                state.conversation[index].utteranceIDs = evidence.filter { citedIDs.contains($0.id) }.map(\.id)
+                state.conversation[index].knowledge = conflictSources && (conflictEvidenceGap || unsupportedConflictSelection) ? knowledge : knowledge.filter { answer.passageIDs.contains($0.id) }
+                state.conversation[index].sourceTexts = Dictionary(evidence.filter { citedIDs.contains($0.id) }.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
             } else {
                 state.conversation[index].text = "辅助服务未返回可用答案，可以重试。"
                 state.conversation[index].status = .failed
@@ -703,12 +717,15 @@ public actor MeetingAssistant {
                     && knowledgeCitationRequired && Self.hasUnverifiedKnowledgeConclusion(proposal.text, question: proposal.question)
                 let missingTimelineFacts = proposal.kind == .question
                     ? Self.missingTimelineFacts(for: proposal.question, answer: proposal.text, evidence: meeting.utterances) : []
+                let alteredDates = proposal.kind == .question ? Self.alteredDateSources(in: proposal.text, evidence: meeting.utterances) : []
                 let unresolvedMeetingQuestion = proposal.kind == .question && proposal.status == .resolved
                     && !Self.meetingHasAnswer(question: proposal.question, utteranceIDs: proposal.utteranceIDs, in: meeting)
                 let lacksAnswer = proposal.kind == .question && (proposal.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || Self.questionKey(proposal.text) == Self.questionKey(proposal.question))
                 let cardText: String
-                if !topicMatches {
+                if !alteredDates.isEmpty {
+                    cardText = Self.alteredDateExplanation(alteredDates)
+                } else if !topicMatches {
                     cardText = Self.missingTopicExplanation(for: proposal.question)
                 } else if missingKnowledgeCitation {
                     cardText = "答案没有携带所选资料的引用，暂不能核对；请重试或补充明确的资料依据。"
@@ -724,14 +741,15 @@ public actor MeetingAssistant {
                 } else {
                     cardText = valid ? proposal.text : "缺少可核对的来源，请补充资料或确认现场信息。"
                 }
+                let citedIDs = Set(proposal.utteranceIDs.filter { available.contains($0) } + alteredDates.map(\.id))
                 let card = AssistanceCard(
                     id: UUID(), kind: proposal.kind, question: proposal.question,
                     text: cardText,
-                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion && !unresolvedMeetingQuestion && missingTimelineFacts.isEmpty ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
-                    utteranceIDs: proposal.utteranceIDs.filter { available.contains($0) },
+                    status: valid && topicMatches && missingKnowledgeConditions.isEmpty && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion && !unresolvedMeetingQuestion && missingTimelineFacts.isEmpty && alteredDates.isEmpty ? (lacksAnswer ? .preparing : proposal.status) : .insufficientEvidence,
+                    utteranceIDs: meeting.utterances.filter { citedIDs.contains($0.id) }.map(\.id),
                     priority: proposal.priority,
                     knowledge: knowledge.filter { proposal.passageIDs.contains($0.id) },
-                    sourceTexts: latestSpeech.filter { proposal.utteranceIDs.contains($0.key) }, contextNote: output.contextNote
+                    sourceTexts: latestSpeech.filter { citedIDs.contains($0.key) }, contextNote: output.contextNote
                 )
                 if let index = state.assistance.firstIndex(where: {
                     $0.id == proposal.id || ($0.kind == proposal.kind && Self.questionKey($0.question) == Self.questionKey(proposal.question))
@@ -824,11 +842,27 @@ public actor MeetingAssistant {
     private static let unprioritizedConflictExplanation =
         "两份资料的要求不一致，现有内容没有说明适用优先级或生效范围，不能确定应按哪份执行；请确认版本或签署依据。"
 
+    private static func comparisonNeedsReview(_ knowledge: [KnowledgePassage]) -> String {
+        var seen = Set<UUID>()
+        let excerpts = knowledge.filter { seen.insert($0.documentID).inserted }.map { passage in
+            let excerpt = String(passage.text.prefix(240))
+            return "《\(passage.title)》：\(excerpt)\(passage.text.count > 240 ? "…" : "")"
+        }
+        return "资料是否不一致尚需核对；当前不能确定应按哪份执行，请结合原文确认适用版本：\n" + excerpts.joined(separator: "\n")
+    }
+
+    private static func containsDefinitiveNegativeDecision(_ answer: String) -> Bool {
+        let phrases = ["不能验收", "无法验收", "不可以验收", "不能上线", "无法上线", "不可以上线", "不能发布", "无法发布", "不可以发布"]
+        return phrases.contains(where: answer.contains)
+    }
+
     private static func selectsUnprioritizedConflict(_ answer: String, question: String, sources: [String]) -> Bool {
         let question = question.lowercased()
         let conflictTerms = ["冲突", "不一致", "哪份", "哪个版本", "which version", "conflict"]
         guard conflictTerms.contains(where: question.contains) else { return false }
         let answer = answer.lowercased()
+            .replacingOccurrences(of: "应按哪份", with: "哪份")
+            .replacingOccurrences(of: "应按哪个版本", with: "哪个版本")
         let selectionTerms = ["应按", "按…执行", "按补充", "优先执行", "should follow", "use the supplemental", "execute"]
         guard selectionTerms.contains(where: answer.contains) else { return false }
         let explicitNoPriority = ["未注明优先级", "未说明优先级", "未标明优先级", "没有优先级", "没有明确优先级", "未注明签署日期或优先级", "未注明签署日期及优先级"]
@@ -841,9 +875,9 @@ public actor MeetingAssistant {
         let normalizedQuestion = question.lowercased()
         guard requiresKnowledgeCitation(for: normalizedQuestion) else { return false }
         let normalizedAnswer = answer.lowercased()
-        let definitive = ["不能", "不可以", "不可", "可以", "能否", "应按", "必须", "一定", "cannot", "should follow"]
+        let definitive = ["不能", "不可以", "不可", "可以", "能否", "应按", "必须", "一定", "无法验收", "无法发布", "无法上线", "cannot", "should follow"]
         guard definitive.contains(where: normalizedAnswer.contains) else { return false }
-        let qualifying = ["取决于", "前提", "条件是", "待确认", "尚未确认", "需要确认", "需确认", "无法确定", "不能确定", "依据不足", "请核实", "请确认", "subject to", "depends on"]
+        let qualifying = ["取决于", "前提", "条件是", "待确认", "尚未确认", "需要确认", "需确认", "无法确定", "不能确定", "尚不清楚", "尚不明确", "依据不足", "请核实", "请确认", "subject to", "depends on"]
         return !qualifying.contains(where: normalizedAnswer.contains)
     }
 
@@ -864,9 +898,11 @@ public actor MeetingAssistant {
         ]
         return groups.compactMap { group in
             sources.contains { source in
-                let normalized = source.lowercased()
-                return group.variants.contains(where: normalized.contains)
-                    && conditionMarkers.contains { normalized.contains($0) }
+                source.lowercased().components(separatedBy: CharacterSet(charactersIn: "。！？；;\n"))
+                    .contains { clause in
+                        group.variants.contains(where: clause.contains)
+                            && conditionMarkers.contains(where: clause.contains)
+                    }
             }
             ? group.label : nil
         }
@@ -902,6 +938,23 @@ public actor MeetingAssistant {
             return !markers.isEmpty && markers.allSatisfy { !answer.contains($0) }
         }
         return missing.map(\.text)
+    }
+
+    private static func alteredDateSources(in answer: String, evidence: [Utterance]) -> [Utterance] {
+        let statements = evidence.filter { !isQuestionOnly($0.text) }
+        let modifiers = ["之前", "以前", "之前的", "前", "之后", "以后", "后"]
+        return statements.filter { speech in
+            extractDateMarkers(from: speech.text).contains { date in
+                modifiers.contains { modifier in
+                    let qualified = date + modifier
+                    return answer.contains(qualified) && !statements.contains { $0.text.contains(qualified) }
+                }
+            }
+        }
+    }
+
+    private static func alteredDateExplanation(_ sources: [Utterance]) -> String {
+        "回答中的时间表述与会议原话可能不一致，请核对：\n" + sources.prefix(2).map(\.text).joined(separator: "\n")
     }
 
     /// Models occasionally preserve a clear commitment in its source text but
@@ -1021,12 +1074,15 @@ public actor MeetingAssistant {
                     sources: meeting.utterances.map(\.text) + knowledge.map(\.text)
                 )
                 let missingTimelineFacts = Self.missingTimelineFacts(for: card.question, answer: answer.text, evidence: meeting.utterances)
+                let alteredDates = Self.alteredDateSources(in: answer.text, evidence: meeting.utterances)
                 let supported = referencesValid && topicMatches && missingKnowledgeConditions.isEmpty
                     && !missingKnowledgeCitation && !unsupportedKnowledgeConclusion
-                    && !unresolvedKnowledgeConditions && !unsupportedConflictSelection && missingTimelineFacts.isEmpty
+                    && !unresolvedKnowledgeConditions && !unsupportedConflictSelection && missingTimelineFacts.isEmpty && alteredDates.isEmpty
                     && (!answer.utteranceIDs.isEmpty || !answer.passageIDs.isEmpty)
                 let explainsMissing = referencesValid && answer.status == .insufficientEvidence
-                state.assistance[index].text = !topicMatches
+                state.assistance[index].text = !alteredDates.isEmpty
+                    ? Self.alteredDateExplanation(alteredDates)
+                    : !topicMatches
                     ? Self.missingTopicExplanation(for: card.question)
                     : unsupportedConflictSelection
                     ? Self.unprioritizedConflictExplanation
@@ -1042,7 +1098,7 @@ public actor MeetingAssistant {
                 state.assistance[index].status = supported && answer.status == .ready ? .ready : .insufficientEvidence
                 if !currentKnowledge { state.assistance[index].status = .stale }
                 var seen = Set<UUID>()
-                state.assistance[index].utteranceIDs = (card.utteranceIDs + answer.utteranceIDs.filter { available.contains($0) }).filter { seen.insert($0).inserted }
+                state.assistance[index].utteranceIDs = (card.utteranceIDs + answer.utteranceIDs.filter { available.contains($0) } + alteredDates.map(\.id)).filter { seen.insert($0).inserted }
                 state.assistance[index].sourceTexts = latestSpeech.filter { state.assistance[index].utteranceIDs.contains($0.key) }
                 state.assistance[index].knowledge = knowledge.filter { answer.passageIDs.contains($0.id) }
                 state.assistance[index].contextNote = output.contextNote

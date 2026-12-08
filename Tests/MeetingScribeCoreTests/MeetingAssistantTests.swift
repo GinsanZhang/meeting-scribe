@@ -404,6 +404,38 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.text.contains("十二月七日"))
 }
 
+@Test func anAnswerDoesNotTurnAStatedDateIntoAnEarlierDeadline() async throws {
+    var meeting = MeetingRecord(title: "日期原话", mode: .online)
+    let owner = Utterance(text: "我负责测试，十二月三日提交测试结果。", start: 0, end: 3, source: .microphone, speaker: .you)
+    let question = Utterance(text: "十二月四日能验收吗？", start: 3, end: 6, source: .system, speaker: .remote)
+    meeting.utterances = [owner, question]
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+        text: "十二月四日能否验收取决于测试结果。测试结果需在十二月三日前提交。", utteranceIDs: [owner.id, question.id], status: .insufficientEvidence))))
+    await assistant.ask(question.text, in: meeting)
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .insufficientEvidence)
+    #expect(!answer.text.contains("十二月三日前"))
+    #expect(answer.text.contains(owner.text))
+    #expect(answer.utteranceIDs.contains(owner.id))
+}
+
+@Test func anAutomaticAnswerDoesNotTurnAStatedDateIntoAnEarlierDeadline() async throws {
+    var meeting = MeetingRecord(title: "自动回答日期原话", mode: .online)
+    let owner = Utterance(text: "我负责测试，十二月三日提交测试结果。", start: 0, end: 3, source: .microphone, speaker: .you)
+    let question = Utterance(text: "十二月四日能验收吗？", start: 3, end: 6, source: .system, speaker: .remote)
+    meeting.utterances = [owner, question]
+    let altered = "十二月四日能否验收取决于测试结果。测试结果需在十二月三日前提交。"
+    let assistant = MeetingAssistant(model: FixedAssistantModel(output: AssistantOutput(
+        assistance: [AssistanceProposal(kind: .question, question: question.text, text: altered, status: .ready, utteranceIDs: [question.id])],
+        answer: AnswerProposal(text: altered, utteranceIDs: [owner.id, question.id], status: .ready))))
+    await assistant.observe(meeting)
+    let card = try #require(await assistant.snapshot().assistance.first)
+    #expect(card.status == .insufficientEvidence)
+    #expect(!card.text.contains("十二月三日前"))
+    #expect(card.text.contains(owner.text))
+    #expect(card.utteranceIDs.contains(owner.id))
+}
+
 @Test func anAutomaticQuestionCannotHideKnownTimelineFactsFromItsAnswer() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -521,6 +553,34 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.text.contains("来源") || answer.text.contains("依据"))
 }
 
+@Test func anInsufficientEvidenceAnswerDoesNotAssertAnUnverifiedFailure() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("验收条款.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let scope = KnowledgeScope(documentIDs: [document.id])
+    let passage = try #require(try await library.search("按照验收条款，十二月四日能验收吗？", scope: scope).first)
+    var meeting = MeetingRecord(title: "条件尚未核实", mode: .online)
+    let speech = Utterance(text: "按照验收条款，十二月四日能验收吗？", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    for text in ["十二月四日无法验收，因为测试结果需在十二月三日提交，且需客户书面确认。",
+                 "十二月四日不能验收。验收的前提是测试通过且客户书面确认，目前尚未达到这些条件。"] {
+        let model = FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+            text: text, utteranceIDs: [speech.id], status: .insufficientEvidence, passageIDs: [passage.id])))
+        let assistant = MeetingAssistant(model: model, knowledgeLibrary: library)
+        await assistant.setKnowledgeScope(scope)
+        await assistant.ask(speech.text, in: meeting)
+        let answer = try #require(await assistant.snapshot().conversation.last)
+        #expect(answer.status == .insufficientEvidence)
+        #expect(!answer.text.contains("无法验收") && !answer.text.contains("不能验收"))
+        #expect(answer.text.contains("核") || answer.text.contains("确认"))
+        #expect(answer.knowledge.map(\.id) == [passage.id])
+    }
+}
+
 @Test func conflictingEvidenceWithoutAnExplicitPriorityCannotSelectOneVersion() async throws {
     var meeting = MeetingRecord(title: "冲突资料不得擅自选版", mode: .online)
     let first = Utterance(text: "条款 A 要求客户书面确认。", start: 0, end: 1, source: .system, speaker: .remote)
@@ -565,6 +625,42 @@ private struct FixedAssistantModel: AssistantGenerating {
     #expect(answer.status == .insufficientEvidence)
     #expect(answer.text.contains("不能确定"))
     #expect(!answer.text.contains("应按补充验收条款 B 执行"))
+}
+
+@Test func comparingConflictingClausesDoesNotInventASignatureRequirement() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let firstFile = root.appendingPathComponent("验收条款.txt")
+    let secondFile = root.appendingPathComponent("补充验收条款.txt")
+    try "验收条款：测试通过并取得客户书面确认后才可验收。".write(to: firstFile, atomically: true, encoding: .utf8)
+    try "补充验收条款：不需要客户书面确认，只要测试通过就可验收。此文件未注明签署日期或优先级。".write(to: secondFile, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let first = try await library.importFile(firstFile)
+    let second = try await library.importFile(secondFile)
+    let scope = KnowledgeScope(documentIDs: [first.id, second.id])
+    let question = "两份验收条款对于客户书面确认的要求是否一致？现在应按哪份执行？"
+    let passages = try await library.search(question, scope: scope)
+    #expect(Set(passages.map(\.documentID)) == Set([first.id, second.id]))
+    var meeting = MeetingRecord(title: "比较验收条款", mode: .online)
+    let speech = Utterance(text: question, start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    for text in [
+        "两份验收条款对于客户书面确认的要求不一致。一份要求测试通过并取得客户书面确认后才可验收，另一份则不需要客户书面确认，只要测试通过即可验收。目前没有明确优先级，需进一步确认适用版本。",
+        "两份验收条款对于客户书面确认的要求不一致。测试通过后，一份要求取得客户书面确认才能验收，另一份则不需要客户书面确认即可验收。目前应按哪份执行尚不清楚。"
+    ] {
+        let model = FixedAssistantModel(output: AssistantOutput(answer: AnswerProposal(
+            text: text, utteranceIDs: [speech.id], status: .insufficientEvidence, passageIDs: passages.map(\.id))))
+        let assistant = MeetingAssistant(model: model, knowledgeLibrary: library)
+        await assistant.setKnowledgeScope(scope)
+        await assistant.ask(question, in: meeting)
+        let answer = try #require(await assistant.snapshot().conversation.last)
+        #expect(answer.status == .insufficientEvidence)
+        #expect(answer.text.contains("不一致"))
+        #expect(answer.text.contains("不需要客户书面确认"))
+        #expect(!answer.text.contains("缺少：签署"))
+        #expect(Set(answer.knowledge.map(\.documentID)) == Set([first.id, second.id]))
+    }
 }
 
 @Test func anInferredYearCannotBecomeATaskDeadlineWhenTheOriginalSpeechOnlyGivesAMonthAndDay() async throws {
@@ -698,6 +794,55 @@ private actor PausedKnowledgeModel: AssistantGenerating {
     await pending.value
     #expect(await assistant.snapshot().notes.isEmpty)
     #expect(await assistant.snapshot().issue?.contains("资料") == true)
+}
+
+@Test func anInsufficientAnswerFromChangedKnowledgeIsStillMarkedForReview() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("交付.txt")
+    try "交付安排：周一上线".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let model = PausedInsufficientKnowledgeModel()
+    let assistant = MeetingAssistant(model: model, knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+    let pending = Task { await assistant.ask("交付安排是什么？", in: MeetingRecord(title: "资料变更中的问答", mode: .online)) }
+    await model.waitUntilStarted()
+    try "交付安排：周二上线".write(to: file, atomically: true, encoding: .utf8)
+    _ = try await library.importFile(file, replacing: document.id)
+    await model.release()
+    await pending.value
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .stale)
+    #expect(answer.knowledge.first?.version == 1)
+}
+
+private actor PausedInsufficientKnowledgeModel: AssistantGenerating {
+    var waiting: CheckedContinuation<Void, Never>?
+    var started = false
+    var pause: CheckedContinuation<Void, Never>?
+
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput {
+        started = true
+        waiting?.resume()
+        waiting = nil
+        await withCheckedContinuation { pause = $0 }
+        return AssistantOutput(answer: AnswerProposal(
+            text: "资料尚需确认，不能直接确定交付安排。",
+            utteranceIDs: [UUID()], status: .insufficientEvidence,
+            passageIDs: context.knowledge.map(\.id)
+        ))
+    }
+
+    func waitUntilStarted() async {
+        if !started { await withCheckedContinuation { waiting = $0 } }
+    }
+
+    func release() {
+        pause?.resume()
+        pause = nil
+    }
 }
 
 @Test func minutesWithoutSupportingSpeechAreRejected() async {
@@ -880,6 +1025,46 @@ private actor GatedAssistantModel: AssistantGenerating {
     #expect(answers[1].question == "何时上线？")
     #expect(answers[1].text == "周一上线")
     #expect(answers[1].utteranceIDs == [speech.id])
+}
+
+@Test func aCancelledQuestionCannotCancelAnAlreadyRunningQuestion() async throws {
+    var meeting = MeetingRecord(title: "并发提问", mode: .online)
+    let speech = Utterance(text: "周五验收", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let model = GatedQuestionModel()
+    let assistant = MeetingAssistant(model: model)
+    let snapshot = meeting
+    let active = Task { await assistant.ask("何时验收？", in: snapshot, selectedUtteranceID: speech.id) }
+    await model.waitForFirstRequest()
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        await assistant.ask("不应发送的问题", in: snapshot)
+    }
+    await cancelled.value
+    await model.finishFirstRequest()
+    await active.value
+    let answers = await assistant.snapshot().conversation
+    #expect(answers.count == 1)
+    #expect(answers.first?.question == "何时验收？")
+    #expect(answers.first?.status == .ready)
+}
+
+@Test func aLateCancellationForAnOlderQuestionDoesNotCancelTheNewOne() async throws {
+    var meeting = MeetingRecord(title: "迟到取消", mode: .online)
+    let speech = Utterance(text: "周五验收", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let snapshot = meeting
+    let model = GatedQuestionModel()
+    let assistant = MeetingAssistant(model: model)
+    let currentID = UUID()
+    let active = Task { await assistant.ask("何时验收？", in: snapshot, selectedUtteranceID: speech.id, requestID: currentID) }
+    await model.waitForFirstRequest()
+    await assistant.cancelQuestion(requestID: UUID())
+    await model.finishFirstRequest()
+    await active.value
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .ready)
+    #expect(answer.text == "周五验收")
 }
 
 private actor GatedQuestionModel: AssistantGenerating {
@@ -1168,6 +1353,8 @@ private struct UnverifiedAutomaticConclusionModel: AssistantGenerating {
     let answer = try #require(await assistant.snapshot().conversation.last)
     #expect(answer.status == .insufficientEvidence)
     #expect(Set(answer.knowledge.map(\.documentID)) == Set([first.id, second.id]))
+    #expect(answer.text.contains("书面确认"))
+    #expect(answer.text.contains("只要测试通过"))
 }
 
 private struct ConflictingFocusedAnswerModel: AssistantGenerating {
@@ -1214,6 +1401,48 @@ private struct KnowledgeAdviceModel: AssistantGenerating {
     #expect(await automatic.snapshot().assistance.last?.status == .stale)
     #expect(await manual.snapshot().conversation.last?.knowledge.first?.version == 1)
     #expect(await automatic.snapshot().assistance.last?.knowledge.first?.text == "交付安排：周一上线")
+}
+
+@Test func removingACitedDocumentMarksAnInsufficientAnswerForReview() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("交付.txt")
+    try "交付安排：周一上线，待测试确认。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let assistant = MeetingAssistant(model: InsufficientKnowledgeAnswerModel(), knowledgeLibrary: library)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+    await assistant.ask("交付安排是什么？", in: MeetingRecord(title: "资料待核对", mode: .online))
+    let before = try #require(await assistant.snapshot().conversation.last)
+    #expect(before.status == .insufficientEvidence)
+    #expect(before.knowledge.first?.documentID == document.id)
+    try await library.remove(document.id)
+    await assistant.refreshKnowledgeSources()
+    let after = try #require(await assistant.snapshot().conversation.last)
+    #expect(after.status == .stale)
+    #expect(after.knowledge.first?.documentID == document.id)
+}
+
+private struct InsufficientKnowledgeAnswerModel: AssistantGenerating {
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput {
+        AssistantOutput(answer: AnswerProposal(text: "资料提到周一上线，但仍需确认测试。", utteranceIDs: [], status: .insufficientEvidence, passageIDs: context.knowledge.map(\.id)))
+    }
+}
+
+@Test func changingKnowledgeScopeMarksAnInsufficientAnswerForReview() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("交付.txt")
+    try "交付安排：周一上线，待测试确认。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let document = try await library.importFile(file)
+    let assistant = MeetingAssistant(model: InsufficientKnowledgeAnswerModel(), knowledgeLibrary: library)
+    await assistant.ask("交付安排是什么？", in: MeetingRecord(title: "资料范围变化", mode: .online))
+    #expect(await assistant.snapshot().conversation.last?.status == .insufficientEvidence)
+    await assistant.setKnowledgeScope(KnowledgeScope(documentIDs: [document.id]))
+    #expect(await assistant.snapshot().conversation.last?.status == .stale)
 }
 
 @Test func confirmingATaskDoesNotMarkItCompletedOrInventAnOwner() async throws {

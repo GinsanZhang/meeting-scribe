@@ -2,6 +2,196 @@ import Foundation
 import Testing
 import MeetingScribeCore
 
+@Test func remoteVoiceMatchesOnlySuggestKnownContactsInTheActiveAccountAndGroup() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let other = try await directory.createContact(name: "李明")
+    _ = try await directory.rememberRemoteVoice(contactID: contact.id, providerAccount: "account-a", remoteID: "voice-a", groupID: "meeting_scribe")
+    _ = try await directory.rememberRemoteVoice(contactID: other.id, providerAccount: "account-b", remoteID: "voice-b", groupID: "meeting_scribe")
+    let service = StubRemoteMatcher(matches: [RemoteVoiceMatch(voiceprintID: "voice-b", score: 99), RemoteVoiceMatch(voiceprintID: "voice-a", score: 88), RemoteVoiceMatch(voiceprintID: "unknown", score: 100)])
+    let candidates = try await directory.remoteVoiceCandidates(samples: [0.2], groupID: "meeting_scribe", using: service)
+    #expect(candidates.count == 1)
+    #expect(candidates.first?.contact.id == contact.id)
+    #expect(candidates.first?.score == 88)
+    #expect(candidates.first?.requiresConfirmation == true)
+}
+
+private actor StubRemoteMatcher: RemoteVoiceMatching {
+    let providerAccount = "account-a"
+    let matches: [RemoteVoiceMatch]
+    private(set) var calls = 0
+    init(matches: [RemoteVoiceMatch]) { self.matches = matches }
+    func match(samples: [Float], groupID: String) async throws -> [RemoteVoiceMatch] { calls += 1; return matches }
+}
+
+@Test func matchingSkipsTheServiceWhenThereAreNoReferencesInTheSelectedGroup() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let service = StubRemoteMatcher(matches: [])
+    let candidates = try await directory.remoteVoiceCandidates(samples: [0.2], groupID: "meeting_scribe", using: service)
+    #expect(candidates.isEmpty)
+    #expect(await service.calls == 0)
+}
+
+@Test func registeringARemoteVoiceKeepsTheContactMappingAcrossRestart() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let service = StubRemoteVoiceService(failDelete: false)
+    let reference = try await directory.enrollRemoteVoice(contactID: contact.id, samples: [0.2], groupID: "meeting_scribe", using: service)
+    let reopened = try SpeakerDirectory(directory: root)
+    #expect(await reopened.remoteVoices() == [reference])
+    #expect(reference.contactID == contact.id && reference.remoteID == "remote-test")
+}
+
+@Test func aFailedLocalVoiceMappingCleansUpTheRemoteRegistration() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let path = root.appendingPathComponent("speakers.json")
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+    let service = StubRemoteVoiceService(failDelete: false)
+    do {
+        _ = try await directory.enrollRemoteVoice(contactID: contact.id, samples: [0.2], groupID: "meeting_scribe", using: service)
+        Issue.record("本地保存失败不能显示成功")
+    } catch {}
+    #expect(await service.deleted == ["remote-test"])
+    #expect(await directory.remoteVoices().isEmpty)
+}
+
+@Test func aFailedVoiceCleanupReportsTheRemoteIDForRecovery() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let path = root.appendingPathComponent("speakers.json")
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+    let service = StubRemoteVoiceService(failDelete: true)
+    await #expect(throws: RemoteVoiceEnrollmentError.cleanupRequired(providerAccount: "account-a", remoteID: "remote-test")) {
+        _ = try await directory.enrollRemoteVoice(contactID: contact.id, samples: [0.2], groupID: "meeting_scribe", using: service)
+    }
+    #expect(await directory.remoteVoices().isEmpty)
+}
+
+private actor StubRemoteVoiceService: RemoteVoiceEnrolling {
+    let providerAccount = "account-a"
+    let failDelete: Bool
+    private(set) var deleted: [String] = []
+    init(failDelete: Bool) { self.failDelete = failDelete }
+    func enroll(samples: [Float], groupID: String, nickname: String) async throws -> String { "remote-test" }
+    func delete(voiceprintID: String) async throws {
+        if failDelete { throw URLError(.cannotConnectToHost) }
+        deleted.append(voiceprintID)
+    }
+}
+
+@Test func aRemoteVoiceRemainsRecordedWhenItsRemoteDeletionFails() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let voice = try await directory.rememberRemoteVoice(contactID: contact.id, providerAccount: "account-a", remoteID: "voice-123", groupID: "meeting_scribe")
+    let failing = StubRemoteVoiceDeleter(shouldFail: true)
+    await #expect(throws: URLError.self) { try await directory.forgetRemoteVoice(voice.id, using: failing) }
+    let reopened = try SpeakerDirectory(directory: root)
+    #expect(await reopened.remoteVoices().map(\.remoteID) == ["voice-123"])
+    let succeeding = StubRemoteVoiceDeleter(shouldFail: false)
+    try await reopened.forgetRemoteVoice(voice.id, using: succeeding)
+    #expect(await reopened.remoteVoices().isEmpty)
+    #expect(await succeeding.deleted == ["voice-123"])
+}
+
+@Test func interruptedDeletionIsRecoverableAfterRestartAndCannotSuggestTheVoice() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let voice = try await directory.rememberRemoteVoice(contactID: contact.id, providerAccount: "account-a", remoteID: "voice-123", groupID: "meeting_scribe")
+    await #expect(throws: URLError.self) { try await directory.forgetRemoteVoice(voice.id, using: StubRemoteVoiceDeleter(shouldFail: true)) }
+    let reopened = try SpeakerDirectory(directory: root)
+    #expect(await reopened.remoteVoices().first?.deletionPending == true)
+    let matcher = StubRemoteMatcher(matches: [RemoteVoiceMatch(voiceprintID: "voice-123", score: 99)])
+    #expect(try await reopened.remoteVoiceCandidates(samples: [0.2], groupID: "meeting_scribe", using: matcher).isEmpty)
+    #expect(await matcher.calls == 0)
+    try await reopened.forgetRemoteVoice(voice.id, using: StubRemoteVoiceDeleter(shouldFail: false))
+    #expect(await reopened.remoteVoices().isEmpty)
+}
+
+@Test func confirmedCloudDeletionCanClearOnlyAPendingLocalReference() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let voice = try await directory.rememberRemoteVoice(contactID: contact.id, providerAccount: "account-a", remoteID: "voice-123", groupID: "meeting_scribe")
+    await #expect(throws: WorkspaceError.invalidTransition) { try await directory.clearConfirmedDeletedRemoteVoice(voice.id) }
+    await #expect(throws: URLError.self) { try await directory.forgetRemoteVoice(voice.id, using: StubRemoteVoiceDeleter(shouldFail: true)) }
+    try await directory.clearConfirmedDeletedRemoteVoice(voice.id)
+    let reopened = try SpeakerDirectory(directory: root)
+    #expect(await reopened.remoteVoices().isEmpty)
+}
+
+private actor StubRemoteVoiceDeleter: RemoteVoiceDeleting {
+    let shouldFail: Bool
+    let providerAccount = "account-a"
+    private(set) var deleted: [String] = []
+    init(shouldFail: Bool) { self.shouldFail = shouldFail }
+    func delete(voiceprintID: String) async throws {
+        if shouldFail { throw URLError(.cannotConnectToHost) }
+        deleted.append(voiceprintID)
+    }
+}
+
+@Test func aRemoteVoiceCannotBeDeletedThroughAnotherProviderAccount() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    let voice = try await directory.rememberRemoteVoice(contactID: contact.id, providerAccount: "account-b", remoteID: "voice-123", groupID: "meeting_scribe")
+    let service = StubRemoteVoiceDeleter(shouldFail: false)
+    await #expect(throws: WorkspaceError.invalidTransition) { try await directory.forgetRemoteVoice(voice.id, using: service) }
+    #expect(await service.deleted.isEmpty)
+    #expect(await directory.remoteVoices().count == 1)
+}
+
+@Test func unknownSpeakersCannotBeLinkedAsOnePersonWithoutExplicitSelection() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    var meeting = MeetingRecord(title: "未区分的发言", mode: .inPerson)
+    meeting.utterances = [
+        Utterance(text: "第一段", start: 0, end: 2, source: .microphone, speaker: .unknown),
+        Utterance(text: "可能是另一人", start: 2, end: 4, source: .microphone, speaker: .unknown)
+    ]
+    await #expect(throws: SpeakerAssociationError.unidentifiedGroup) {
+        try await directory.associate(meeting, utteranceID: meeting.utterances[0].id, contactID: contact.id, scope: .meetingSpeaker)
+    }
+    #expect(await directory.resolve(meeting).utterances.map(\.speaker.id) == ["unknown", "unknown"])
+    let selected = try await directory.associate(meeting, utteranceID: meeting.utterances[0].id, contactID: contact.id, scope: .utterance)
+    #expect(selected.record.utterances.map(\.speaker.name) == ["陈宇", "未知"])
+}
+
+@Test func onlineRemoteChannelIsNotAssumedToBeASinglePerson() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = try SpeakerDirectory(directory: root)
+    let contact = try await directory.createContact(name: "陈宇")
+    var meeting = MeetingRecord(title: "多人远端", mode: .online)
+    meeting.utterances = [Utterance(text: "对方一", start: 0, end: 2, source: .system, speaker: .remote),
+                          Utterance(text: "对方二", start: 2, end: 4, source: .system, speaker: .remote)]
+    await #expect(throws: SpeakerAssociationError.unidentifiedGroup) {
+        try await directory.associate(meeting, utteranceID: meeting.utterances[0].id, contactID: contact.id, scope: .meetingSpeaker)
+    }
+    #expect(await directory.resolve(meeting).utterances.map(\.speaker.id) == ["remote", "remote"])
+}
+
 @Test func linkingAMeetingSpeakerUpdatesOnlyThatGroupAndCanBeUndoneAfterRestart() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

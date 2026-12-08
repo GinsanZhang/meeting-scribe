@@ -1,6 +1,6 @@
 import Foundation
 
-/// Ollama's constrained decoder receives the same evidence boundary as the domain validator.
+/// Structured online decoders receive the same evidence boundary as the domain validator.
 indirect enum AssistantResponseSchema: Encodable {
     case object([String: AssistantResponseSchema])
     case array(AssistantResponseSchema, maximum: Int? = nil)

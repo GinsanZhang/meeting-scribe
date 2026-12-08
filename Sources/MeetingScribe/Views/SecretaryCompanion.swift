@@ -17,8 +17,17 @@ enum SecretaryActivity: Equatable {
 enum AppResources {
     static let bundle: Bundle = {
         if Bundle.main.bundleURL.pathExtension == "app" {
-            let url = Bundle.main.resourceURL?.appendingPathComponent("meeting-scribe_MeetingScribe.bundle")
-            return url.flatMap(Bundle.init(url:)) ?? .main
+            if Bundle.main.url(forResource: "secretary", withExtension: "png") != nil {
+                return .main
+            }
+            if let resourceURL = Bundle.main.resourceURL,
+               let url = FileManager.default
+                .enumerator(at: resourceURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?
+                .compactMap({ $0 as? URL })
+                .first(where: { $0.pathExtension == "bundle" && FileManager.default.fileExists(atPath: $0.appendingPathComponent("secretary.png").path) }),
+               let bundle = Bundle(url: url) {
+                return bundle
+            }
         }
         return .module
     }()
@@ -59,9 +68,13 @@ struct SecretaryCompanion: View {
                 if let icon = activityIcon {
                     Image(systemName: icon)
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Color.teal)
+                        // Use a filled, high-contrast badge so the state icon stays
+                        // legible on the graphite/dark presentation as well as paper.
+                        .foregroundStyle(Color(red: 0.02, green: 0.43, blue: 0.38))
                         .padding(8)
-                        .background(Color.teal.opacity(0.08), in: Circle())
+                        .background(.white.opacity(0.94), in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.42), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
                         .opacity(reduceMotion ? 1 : 0.4 + 0.6 * pulse)
                         .padding(.top, 15)
                 }

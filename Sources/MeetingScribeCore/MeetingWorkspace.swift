@@ -75,7 +75,7 @@ public struct MeetingRecordingSettings: Codable, Equatable, Sendable {
     public let assistantProvider: String?
     public let assistantModel: String?
     public init(transcriptionModel: String, systemAudioEnabled: Bool, speakerModelID: String? = nil, expectedSpeakers: Int? = nil,
-                assistantProvider: String? = nil, assistantModel: String? = nil, transcriptionProvider: String = "local") {
+                assistantProvider: String? = nil, assistantModel: String? = nil, transcriptionProvider: String = "online") {
         self.transcriptionModel = transcriptionModel
         self.transcriptionProvider = transcriptionProvider
         self.systemAudioEnabled = systemAudioEnabled
@@ -92,7 +92,7 @@ public struct MeetingRecordingSettings: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         transcriptionModel = try values.decode(String.self, forKey: .transcriptionModel)
-        transcriptionProvider = try values.decodeIfPresent(String.self, forKey: .transcriptionProvider) ?? "local"
+        transcriptionProvider = try values.decodeIfPresent(String.self, forKey: .transcriptionProvider) ?? "online"
         systemAudioEnabled = try values.decode(Bool.self, forKey: .systemAudioEnabled)
         speakerModelID = try values.decodeIfPresent(String.self, forKey: .speakerModelID)
         expectedSpeakers = try values.decodeIfPresent(Int.self, forKey: .expectedSpeakers)
@@ -231,6 +231,17 @@ public struct MeetingWorkspace: Sendable {
             guard let index = issues.lastIndex(where: { $0.source == source && $0.end == nil }), time.isFinite, time >= issues[index].start else { return }
             issues[index].end = time
         }
+        record.sourceIssues = issues
+        record.advanceRevision()
+    }
+
+    public mutating func captureGap(source: AudioSource, start: TimeInterval, end: TimeInterval) {
+        guard [.recording, .finishing].contains(record.phase), start.isFinite, end.isFinite,
+              start >= 0, end > start else { return }
+        var issues = record.sourceIssues ?? []
+        guard !issues.contains(where: { $0.source == source && $0.start <= start && ($0.end ?? .infinity) >= end }) else { return }
+        issues.append(CaptureSourceIssue(id: UUID(), source: source, start: start, end: end,
+            message: "此时段未收到音频数据，可能是静音或音源中断，建议核对。"))
         record.sourceIssues = issues
         record.advanceRevision()
     }

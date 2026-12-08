@@ -20,9 +20,9 @@ enum AudioSource: String, Sendable {
     case system
 }
 
-/// Who is speaking. Online meetings get this from the channel for free
-/// (mic = you, system audio = everyone else); in-person meetings get it
-/// from SpeakerKit diarization.
+/// Who is speaking. Online meetings get channel-level labels
+/// (mic = you, system audio = everyone else); in-person labels come from the
+/// selected online service when enabled or from manual association.
 struct SpeakerLabel: Hashable, Sendable {
     let id: String
     let displayName: String
@@ -56,29 +56,40 @@ struct TranscriptSegment: Identifiable, Sendable {
 }
 
 enum TranscriptionProvider: String, CaseIterable, Identifiable, Sendable {
-    case local
     case online
+    case tencent
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .local: return "本地 · Whisper（设备端）"
-        case .online: return "在线 · Qwen3-ASR（硅基流动）"
+        case .online: return "在线 · 硅基流动"
+        case .tencent: return "在线 · 腾讯云（说话人分离）"
         }
+    }
+
+    static func active(for stored: String?) -> TranscriptionProvider {
+        stored == Self.tencent.rawValue ? .tencent : .online
     }
 }
 
 enum SummaryProvider: String, CaseIterable, Identifiable, Sendable {
-    case ollama
     case openRouter
     case siliconFlow
 
     var id: String { rawValue }
 
+    static func active(for stored: String?) -> SummaryProvider {
+        stored == Self.openRouter.rawValue ? .openRouter : .siliconFlow
+    }
+
+    func selectedModel(_ stored: String?) -> String {
+        let value = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? defaultModel : value
+    }
+
     var displayName: String {
         switch self {
-        case .ollama: return "本地 Ollama"
         case .openRouter: return "OpenRouter"
         case .siliconFlow: return "硅基流动"
         }
@@ -86,35 +97,33 @@ enum SummaryProvider: String, CaseIterable, Identifiable, Sendable {
 
     var defaultModel: String {
         switch self {
-        case .ollama: return "qwen2.5:3b"
         case .openRouter: return "qwen/qwen2.5-7b-instruct"
         case .siliconFlow: return "Qwen/Qwen2.5-7B-Instruct"
         }
     }
 
-    /// OpenAI-compatible chat completions endpoint. Ollama uses its own /api/chat.
+    /// OpenAI-compatible chat completions endpoint.
     var chatCompletionsURL: URL? {
         switch self {
-        case .ollama: return nil
         case .openRouter: return URL(string: "https://openrouter.ai/api/v1/chat/completions")
         case .siliconFlow: return URL(string: "https://api.siliconflow.cn/v1/chat/completions")
         }
     }
 
-    var needsAPIKey: Bool { self != .ollama }
+    var needsAPIKey: Bool { true }
 }
 
-/// UserDefaults keys for settings. API keys themselves live in the Keychain,
+/// UserDefaults keys for settings. API keys live in the app's credential file,
 /// never in UserDefaults and never in the repo.
 enum SettingsKey {
     static let summaryProvider = "summaryProvider"
-    static let ollamaModel = "ollamaModel"
     static let openRouterModel = "openRouterModel"
     static let siliconFlowModel = "siliconFlowModel"
     static let transcriptionProvider = "transcriptionProvider"
-    /// Kept for one-time compatibility with the previous online/local switch.
-    static let legacyTranscriptionEngine = "transcriptionEngine"
-    static let whisperModel = "whisperModel"
+    static let onlineTranscriptionModel = "onlineTranscriptionModel"
+    static let tencentAppID = "tencentSpeakerAppID"
+    static let tencentSecretID = "tencentSpeakerSecretID"
+    static let tencentSecretKey = "tencentSpeakerSecretKey"
     static let expectedSpeakers = "expectedSpeakers"
     static let meetingMode = "meetingMode"
     static let captureSystemAudio = "captureSystemAudio"

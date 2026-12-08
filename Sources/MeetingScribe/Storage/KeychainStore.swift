@@ -2,18 +2,9 @@ import Foundation
 import Security
 import LocalAuthentication
 
-/// API keys live in the macOS Keychain. Nothing secret is ever written
-/// to the repo, UserDefaults, or logs.
-enum KeychainStore {
-    private static let vault = KeychainVault(service: Bundle.main.bundleIdentifier?.hasPrefix("com.meeting-scribe.qa") == true ? "com.meeting-scribe.qa.llm" : "com.meeting-scribe.llm")
+enum CredentialStatus: Equatable, Sendable { case present, absent, unknown }
 
-    static func contains(account: String) -> Bool { vault.contains(account: account) }
-    static func read(account: String) -> String? { vault.read(account: account) }
-    @discardableResult static func save(_ secret: String, account: String) -> Bool { vault.save(secret, account: account) }
-    @discardableResult static func delete(account: String) -> Bool { vault.delete(account: account) }
-}
-
-/// OS boundary with an explicit namespace; status checks never request secret data.
+/// Used by the standalone platform diagnostic with synthetic entries.
 struct KeychainVault: Sendable {
     let service: String
 
@@ -41,11 +32,18 @@ struct KeychainVault: Sendable {
     }
 
     func contains(account: String) -> Bool {
+        status(account: account) == .present
+    }
+
+    func status(account: String) -> CredentialStatus {
         var query = baseQuery(account)
         query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var metadata: CFTypeRef?
-        return SecItemCopyMatching(query as CFDictionary, &metadata) == errSecSuccess
+        let status = SecItemCopyMatching(query as CFDictionary, &metadata)
+        if status == errSecSuccess { return .present }
+        if status == errSecItemNotFound { return .absent }
+        return .unknown
     }
 
     @discardableResult func delete(account: String) -> Bool {

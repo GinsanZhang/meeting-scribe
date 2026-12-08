@@ -8,23 +8,14 @@ let package = Package(
         .executable(name: "MeetingScribe", targets: ["MeetingScribe"]),
         .library(name: "MeetingScribeCore", targets: ["MeetingScribeCore"])
     ],
-    dependencies: [
-        // Argmax Open-Source SDK (v1.0.0, 2026-05):
-        // WhisperKit = on-device Whisper STT (Core ML, Neural Engine),
-        // SpeakerKit = on-device speaker diarization (Pyannote backend).
-        // The old github.com/argmaxinc/WhisperKit URL redirects here.
-        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.0.0")
-    ],
+    dependencies: [],
     targets: [
         .target(name: "MeetingScribeCore"),
         .testTarget(name: "MeetingScribeCoreTests", dependencies: ["MeetingScribeCore"]),
+        .testTarget(name: "MeetingScribeAppTests", dependencies: ["MeetingScribe"]),
         .executableTarget(
             name: "MeetingScribe",
-            dependencies: [
-                "MeetingScribeCore",
-                .product(name: "WhisperKit", package: "argmax-oss-swift"),
-                .product(name: "SpeakerKit", package: "argmax-oss-swift")
-            ],
+            dependencies: ["MeetingScribeCore"],
             exclude: ["Resources/Info.plist"],
             resources: [.process("Resources")]
         )

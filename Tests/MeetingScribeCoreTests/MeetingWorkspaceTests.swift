@@ -44,6 +44,8 @@ import MeetingScribeCore
     try workspace.append(Utterance(text: "最后一句", start: 6, end: 8, source: .microphone, speaker: .you))
     try workspace.complete()
     #expect(workspace.record.phase == .review)
+    #expect(workspace.record.startedAt == start)
+    #expect(workspace.record.endedAt == start.addingTimeInterval(8))
     #expect(throws: WorkspaceError.notRecording) {
         try workspace.append(Utterance(text: "迟到内容", start: 9, end: 10, source: .microphone, speaker: .you))
     }
@@ -82,6 +84,7 @@ import MeetingScribeCore
     ]
     let legacySettings = try JSONDecoder().decode(MeetingRecordingSettings.self,
         from: JSONSerialization.data(withJSONObject: settings))
+    #expect(legacySettings.transcriptionProvider == "online")
     #expect(legacySettings.assistantProvider == nil)
     #expect(legacySettings.assistantModel == nil)
 }

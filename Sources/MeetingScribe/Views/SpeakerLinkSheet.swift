@@ -8,11 +8,14 @@ struct SpeakerLinkSheet: View {
     @State private var record: MeetingRecord?
     @State private var query = ""
     @State private var selectedContact: UUID?
-    @State private var scope = 1
+    @State private var scope = 0
     @State private var selectedUtterances: Set<UUID> = []
     @State private var saving = false
-    @State private var rememberVoice = false
-    @State private var voiceNotice: String?
+    @State private var voiceBusy = false
+    @State private var showMatchConfirmation = false
+    @State private var showEnrollConfirmation = false
+    @State private var voiceMessage = ""
+    @State private var remoteCandidates: [RemoteVoiceContactCandidate] = []
     @Environment(\.dismiss) private var dismiss
 
     private var group: [Utterance] {
@@ -26,9 +29,6 @@ struct SpeakerLinkSheet: View {
             HStack { Text("关联说话人").font(.title2.bold()); Spacer(); Button("取消") { dismiss() }.keyboardShortcut(.cancelAction) }
             Text("先听一下，再确认是谁。关联只改变显示身份，原始录音会保留。").font(.callout).foregroundStyle(.secondary)
             SpeechSnippetRow(session: session, utterance: utterance, meetingID: meetingID, allowsAssociation: false)
-            if let candidate = session.voiceCandidates[utterance.id] {
-                Button("声纹候选：\(candidate.contact.name) · 选中后仍需确认关联") { selectedContact = candidate.contact.id }.buttonStyle(.link)
-            }
             HStack {
                 TextField("搜索或新建联系人", text: $query).textFieldStyle(.roundedBorder)
                 Button("新建") { Task { selectedContact = await session.createContact(query)?.id } }.disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -44,9 +44,13 @@ struct SpeakerLinkSheet: View {
             }.frame(height: 100)
             Picker("应用范围", selection: $scope) {
                 Text("当前片段").tag(0)
-                Text("本次会议的同一分组").tag(1)
+                Text("本次会议的同一分组").tag(1).disabled(record?.canAssociateSpeakerGroup(for: utterance) != true)
                 Text("选择片段拆分").tag(2)
             }.pickerStyle(.segmented)
+            if record?.canAssociateSpeakerGroup(for: utterance) == false {
+                Text("这组发言可能包含多个人，请逐段确认身份。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if scope == 2 {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
@@ -58,8 +62,23 @@ struct SpeakerLinkSheet: View {
                     }
                 }.frame(maxHeight: 120)
             }
-            Toggle("记住这段声纹，供后续会议推荐（保存在本机）", isOn: $rememberVoice).toggleStyle(.checkbox)
-            if let voiceNotice { Text(voiceNotice).font(.caption).foregroundStyle(.orange) }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button("查找声纹候选") { showMatchConfirmation = true }
+                        .disabled(voiceBusy || utterance.end - utterance.start < 3 || utterance.end - utterance.start > 30)
+                    Button("记住这段声纹") { showEnrollConfirmation = true }
+                        .disabled(voiceBusy || selectedContact == nil || utterance.end - utterance.start < 3 || utterance.end - utterance.start > 30)
+                    if voiceBusy { ProgressView().controlSize(.small) }
+                }
+                Text("实验性在线功能：需腾讯云配置和 3–30 秒单人清晰语音。仅在确认后发送当前片段；候选需人工核对。")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(remoteCandidates, id: \.contact.id) { candidate in
+                    Button { selectedContact = candidate.contact.id } label: {
+                        Text("候选：\(candidate.contact.name) · 匹配分 \(candidate.score, specifier: "%.1f") · 点击选择")
+                    }.buttonStyle(.link)
+                }
+                if !voiceMessage.isEmpty { Text(voiceMessage).font(.caption).foregroundStyle(.secondary) }
+            }
             HStack {
                 Text("将更新 \(affected) 段发言及相关待办的显示身份。").font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -68,14 +87,6 @@ struct SpeakerLinkSheet: View {
                     guard let selectedContact else { return }
                     saving = true
                     Task {
-                        if rememberVoice {
-                            let remembered = await session.rememberVoice(utterance, meetingID: meetingID, contactID: selectedContact)
-                            if !remembered {
-                                saving = false
-                                voiceNotice = "这段声音暂不适合记忆。可以换一段，或取消勾选后只关联身份。"
-                                return
-                            }
-                        }
                         let success = await session.associateSpeaker(meetingID: meetingID, utteranceID: utterance.id, contactID: selectedContact, scope: linkScope)
                         saving = false
                         if success { dismiss() }
@@ -87,7 +98,33 @@ struct SpeakerLinkSheet: View {
             record = try? await session.meeting(meetingID)
             selectedUtterances = [utterance.id]
             await session.refreshContacts()
-            await session.prepareVoiceCandidate(utterance, meetingID: meetingID)
+        }
+        .confirmationDialog("将当前语音片段发送至腾讯云查找已保存声纹？可能产生服务费用。", isPresented: $showMatchConfirmation) {
+            Button("发送并查找") {
+                voiceBusy = true; voiceMessage = ""; remoteCandidates = []
+                Task {
+                    do {
+                        remoteCandidates = try await session.matchRemoteVoice(utterance, meetingID: meetingID)
+                        if remoteCandidates.isEmpty { voiceMessage = "没有可确认的候选。" }
+                    } catch { voiceMessage = "声纹查找失败：\(error.localizedDescription)" }
+                    voiceBusy = false
+                }
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .confirmationDialog("将当前语音片段和所选联系人名称发送至腾讯云注册声纹？云端会保存声纹，可能产生费用。", isPresented: $showEnrollConfirmation) {
+            Button("发送并记住") {
+                guard let selectedContact else { return }
+                voiceBusy = true; voiceMessage = ""
+                Task {
+                    do {
+                        try await session.enrollRemoteVoice(utterance, meetingID: meetingID, contactID: selectedContact)
+                        voiceMessage = "声纹已提交并保存，后续候选仍需确认。"
+                    } catch { voiceMessage = "声纹操作未完成：\(error.localizedDescription)" }
+                    voiceBusy = false
+                }
+            }
+            Button("取消", role: .cancel) {}
         }
     }
 }

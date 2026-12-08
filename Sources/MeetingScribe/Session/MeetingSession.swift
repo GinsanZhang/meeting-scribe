@@ -19,11 +19,13 @@ struct SpeechClipKey: Hashable {
 final class MeetingSession: ObservableObject {
     @Published private(set) var record: MeetingRecord?
     @Published private(set) var segments: [TranscriptSegment] = []
+    @Published private(set) var streamingDrafts: [StreamingTranscriptDraft] = []
     @Published private(set) var summary = ""
     @Published private(set) var isSummarizing = false
     @Published private(set) var status = "就绪"
     @Published private(set) var preparationStage: RecordingPreparationStage = .idle
     @Published private(set) var issue: String?
+    @Published private(set) var retryingTranscriptionIDs: Set<UUID> = []
     @Published private(set) var isStarting = false
     @Published private(set) var recordingSaveState: RecordingSaveState = .unsaved
     @Published private(set) var isRetryingSave = false
@@ -32,7 +34,7 @@ final class MeetingSession: ObservableObject {
     private(set) var terminationIssue: String?
     @Published private(set) var unsavedAssistantIDs: Set<UUID> = []
     @Published private(set) var failedAssistantIDs: Set<UUID> = []
-    @Published private(set) var inputLevels: [MeetingScribeCore.AudioSource: Float] = [:]
+    let audioLevels = AudioLevelState()
     @Published private(set) var isTestingAudio = false
     @Published private(set) var availableInputs: [AudioInputDevice] = []
     @Published private(set) var defaultInputName = "系统默认麦克风"
@@ -61,7 +63,7 @@ final class MeetingSession: ObservableObject {
     @Published private(set) var pendingQuestion = ""
     @Published private(set) var speakerContacts: [SpeakerContact] = []
     @Published private(set) var rememberedVoices: [RememberedVoice] = []
-    @Published private(set) var voiceCandidates: [UUID: VoiceCandidate] = [:]
+    @Published private(set) var remoteVoices: [RemoteVoiceReference] = []
     @Published private(set) var lastSpeakerUndo: (id: UUID, meetingID: UUID)?
     @Published var questionUtteranceID: UUID?
     @Published private(set) var trashedRecords: [MeetingRecord] = []
@@ -76,6 +78,7 @@ final class MeetingSession: ObservableObject {
     private let archive: MeetingArchive?
     private let knowledgeLibrary: KnowledgeLibrary?
     private let speakerDirectory: SpeakerDirectory?
+    private let assistantModel: any AssistantGenerating
     private var assistants: [UUID: MeetingAssistant] = [:]
     private var savedAssistantRevisions: [UUID: Int] = [:]
     private var assistantTasks: [UUID: Task<Void, Never>] = [:]
@@ -90,13 +93,11 @@ final class MeetingSession: ObservableObject {
     private var questionRequest = UUID()
     private var recording: RecordingSession?
     private var activeCapture: NativeAudioCapture?
-    private var activeSpeakerAnalyzer: SpeakerKitDiarizer?
-    private var referenceAnalyzer: SpeakerKitDiarizer?
-    private var checkedVoices: Set<UUID> = []
     private var startTask: Task<Void, Never>?
     private var preparationStageTask: Task<Void, Never>?
     private var observation: Task<Void, Never>?
     private var meterObservation: Task<Void, Never>?
+    private var draftObservation: Task<Void, Never>?
     private var audioTest: Task<Void, Never>?
     private var audioTestTimeout: Task<Void, Never>?
     private var testCapture: NativeAudioCapture?
@@ -123,7 +124,7 @@ final class MeetingSession: ObservableObject {
         let speech = sourceRecord?.utterances.first(where: matches) ?? sourceRecord?.utteranceHistory?.last(where: matches)
         return speech.map { "回听 · \($0.speaker.name) · \(formatTime($0.start))" } ?? playbackCaption
     }
-    var hasUnsavedChanges: Bool { (record?.startedAt != nil && recordingSaveState != .saved) || !unsavedAssistantIDs.isEmpty }
+    var hasUnsavedChanges: Bool { (record?.startedAt != nil && recordingSaveState != .saved) || !unsavedAssistantIDs.isEmpty || !unsubmittedEditorIDs.isEmpty }
     var hasSaveFailure: Bool {
         if case .failed = recordingSaveState { return true }
         return !failedAssistantIDs.isEmpty
@@ -134,7 +135,7 @@ final class MeetingSession: ObservableObject {
         switch preparationStage {
         case .idle: "等待开始"
         case .transcriptionModel:
-            currentTranscriptionProvider == .online ? "连接在线转录服务" : "准备本地转录模型"
+            "准备在线转录"
         case .speakerModel: "准备说话人识别"
         case .audioSources: "检查录音权限与音源"
         case .ready: "音源已就绪"
@@ -143,16 +144,17 @@ final class MeetingSession: ObservableObject {
         }
     }
 
-    private var currentTranscriptionProvider: TranscriptionProvider {
-        if let raw = UserDefaults.standard.string(forKey: SettingsKey.transcriptionProvider),
-           let provider = TranscriptionProvider(rawValue: raw) { return provider }
-        if UserDefaults.standard.string(forKey: SettingsKey.legacyTranscriptionEngine) == TranscriptionProvider.online.rawValue {
-            return .online
-        }
-        return .local
+    var preparationStageDetail: String {
+        guard preparationStage == .transcriptionModel else { return preparationStageTitle }
+        return "正在检查在线转录配置。"
     }
 
-    init(storageDirectory: URL? = nil) {
+    private var currentTranscriptionProvider: TranscriptionProvider {
+        TranscriptionProvider.active(for: UserDefaults.standard.string(forKey: SettingsKey.transcriptionProvider))
+    }
+
+    init(storageDirectory: URL? = nil, assistantModel: any AssistantGenerating = SettingsAssistantModel()) {
+        self.assistantModel = assistantModel
         do {
             let override = (Bundle.main.object(forInfoDictionaryKey: "MeetingScribeStorageRoot") as? String).map { URL(fileURLWithPath: $0) }
             let directory = try storageDirectory ?? override ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("com.meeting-scribe.app/Meetings")
@@ -173,6 +175,7 @@ final class MeetingSession: ObservableObject {
     deinit {
         observation?.cancel()
         meterObservation?.cancel()
+        draftObservation?.cancel()
         audioTest?.cancel()
         audioTestTimeout?.cancel()
         startTask?.cancel()
@@ -195,7 +198,9 @@ final class MeetingSession: ObservableObject {
         stopPlayback()
         observation?.cancel()
         meterObservation?.cancel()
-        inputLevels = [:]
+        draftObservation?.cancel()
+        streamingDrafts = []
+        audioLevels.levels = [:]
         summaryTask?.cancel()
         preparationStageTask?.cancel()
         segments = []
@@ -203,53 +208,42 @@ final class MeetingSession: ObservableObject {
         assistantState = AssistantState()
         waveforms = [:]
         unavailableAudio = []
-        voiceCandidates = [:]
-        checkedVoices = []
         issue = nil
         recordingSaveState = .unsaved
         preparationStage = .idle
         isStarting = true
         isSummarizing = false
         let transcriptionProvider = currentTranscriptionProvider
-        let localModel = UserDefaults.standard.string(forKey: SettingsKey.whisperModel) ?? "openai_whisper-base"
-        let transcriptionModel: String
-        let recognizer: any SpeechRecognizing
-        switch transcriptionProvider {
-        case .local:
-            transcriptionModel = localModel
-            recognizer = WhisperKitEngine(model: localModel)
-        case .online:
-            transcriptionModel = SiliconFlowSpeechRecognizer.modelID
-            let key = KeychainStore.read(account: SummaryProvider.siliconFlow.rawValue)
-            recognizer = SiliconFlowSpeechRecognizer(apiKey: key)
-        }
-        let assistantProvider = SummaryProvider(rawValue: UserDefaults.standard.string(forKey: SettingsKey.summaryProvider) ?? "") ?? .ollama
+        let configuredModel = UserDefaults.standard.string(forKey: SettingsKey.onlineTranscriptionModel) ?? ""
+        let transcriptionModel = SiliconFlowSpeechRecognizer.supportedModels.contains(configuredModel) ? configuredModel : SiliconFlowSpeechRecognizer.modelID
+        let recognizer = SiliconFlowSpeechRecognizer(apiKeyProvider: {
+            try await CredentialReader().read(account: SummaryProvider.siliconFlow.rawValue)
+        }, modelID: transcriptionModel)
+        let speakerStreamFactory: TencentSpeakerConnectionFactory? = transcriptionProvider == .tencent
+            ? TencentSpeakerConnectionFactory(credentialsProvider: {
+                try await CredentialReader().tencentCredentials()
+            }) : nil
+        let assistantProvider = SummaryProvider.active(for: UserDefaults.standard.string(forKey: SettingsKey.summaryProvider))
         let assistantModelKey: String
         switch assistantProvider {
-        case .ollama: assistantModelKey = SettingsKey.ollamaModel
         case .openRouter: assistantModelKey = SettingsKey.openRouterModel
         case .siliconFlow: assistantModelKey = SettingsKey.siliconFlowModel
         }
-        let assistantModel = UserDefaults.standard.string(forKey: assistantModelKey) ?? assistantProvider.defaultModel
+        let assistantModel = assistantProvider.selectedModel(UserDefaults.standard.string(forKey: assistantModelKey))
         let coreMode = MeetingScribeCore.MeetingMode(rawValue: mode.rawValue) ?? .online
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expectedCount = UserDefaults.standard.integer(forKey: SettingsKey.expectedSpeakers)
-        let analyzer = coreMode == .inPerson ? SpeakerKitDiarizer(expectedSpeakers: expectedCount > 0 ? expectedCount : nil) : nil
-        activeSpeakerAnalyzer = analyzer
         let capture = NativeAudioCapture(includeSystemAudio: systemAudioEnabled, microphoneUID: microphoneUID.isEmpty ? nil : microphoneUID)
         activeCapture = capture
         let session = RecordingSession(
             title: name.isEmpty ? "新会议" : name, mode: coreMode,
             capture: capture,
             recognizer: recognizer, archive: archive,
-            speakerAnalyzer: analyzer,
-            recordingSettings: MeetingRecordingSettings(transcriptionModel: transcriptionModel,
+            recordingSettings: MeetingRecordingSettings(transcriptionModel: speakerStreamFactory == nil ? transcriptionModel : "16k_zh_en_speaker_2.0",
                 systemAudioEnabled: coreMode == .online && systemAudioEnabled,
-                speakerModelID: analyzer == nil ? nil : SpeakerKitDiarizer.voiceModelID,
-                expectedSpeakers: analyzer != nil && expectedCount > 0 ? expectedCount : nil,
                 assistantProvider: assistantProvider.rawValue,
                 assistantModel: assistantModel,
-                transcriptionProvider: transcriptionProvider.rawValue)
+                transcriptionProvider: transcriptionProvider.rawValue),
+            speakerStreamFactory: speakerStreamFactory
         )
         recording = session
         preparationStageTask = Task { [weak self] in
@@ -284,7 +278,14 @@ final class MeetingSession: ObservableObject {
             self?.meterObservation = Task { [weak self] in
                 for await levels in meters {
                     guard !Task.isCancelled, self?.recording === session else { return }
-                    self?.inputLevels = levels
+                    self?.audioLevels.levels = levels
+                }
+            }
+            let drafts = await session.streamingDraftUpdates()
+            self?.draftObservation = Task { [weak self] in
+                for await values in drafts {
+                    guard !Task.isCancelled, self?.recording === session else { return }
+                    self?.streamingDrafts = values
                 }
             }
             do { try await session.start() }
@@ -327,7 +328,7 @@ final class MeetingSession: ObservableObject {
         let capture = NativeAudioCapture(includeSystemAudio: false, microphoneUID: microphoneUID.isEmpty ? nil : microphoneUID)
         testCapture = capture
         isTestingAudio = true
-        inputLevels = [:]
+        audioLevels.levels = [:]
         audioTest = Task {
             do {
                 let packets = try await capture.start(mode: .inPerson)
@@ -337,12 +338,12 @@ final class MeetingSession: ObservableObject {
                 for try await packet in packets {
                     guard !Task.isCancelled, testCapture === capture else { break }
                     if !packet.samples.isEmpty {
-                        inputLevels[.microphone] = Float(sqrt(packet.samples.reduce(Double(0)) { $0 + Double($1) * Double($1) } / Double(packet.samples.count)))
+                        audioLevels.levels[.microphone] = Float(sqrt(packet.samples.reduce(Double(0)) { $0 + Double($1) * Double($1) } / Double(packet.samples.count)))
                     }
                 }
             } catch is CancellationError {} catch { issue = "麦克风检查失败：\(error.localizedDescription)" }
             await capture.stop()
-            if testCapture === capture { testCapture = nil; isTestingAudio = false; inputLevels = [:] }
+            if testCapture === capture { testCapture = nil; isTestingAudio = false; audioLevels.levels = [:] }
         }
     }
 
@@ -360,6 +361,7 @@ final class MeetingSession: ObservableObject {
 
     func newMeeting() {
         guard !isRecording, !isPreparing else { return }
+        guard unsubmittedEditorIDs.isEmpty else { issue = "还有未提交的纪要修改，请先保存或取消编辑。"; return }
         guard !hasUnsavedChanges else { issue = "还有内容尚未保存，请先重试保存。"; return }
         for task in assistantObservations.values { task.cancel() }
         assistantObservations.removeAll()
@@ -370,7 +372,9 @@ final class MeetingSession: ObservableObject {
         stopPlayback()
         observation?.cancel()
         meterObservation?.cancel()
-        inputLevels = [:]
+        draftObservation?.cancel()
+        streamingDrafts = []
+        audioLevels.levels = [:]
         recording = nil
         recordingSaveState = .unsaved
         record = nil
@@ -418,6 +422,7 @@ final class MeetingSession: ObservableObject {
     }
 
     func reviewMeeting(_ id: UUID) async -> Bool {
+        guard unsubmittedEditorIDs.isEmpty else { issue = "还有未提交的纪要修改，请先保存或取消编辑。"; return false }
         guard !isRecording, !isPreparing, !hasUnsavedChanges else { return false }
         await openMeeting(id)
         guard let saved = openedRecord, saved.id == id, !isRecording, !isPreparing, !hasUnsavedChanges else { return false }
@@ -447,6 +452,26 @@ final class MeetingSession: ObservableObject {
             openedRecord = try await archive.recover(id)
             await refreshHistory()
         } catch { issue = "无法恢复会议：\(error.localizedDescription)" }
+    }
+
+    func retryTranscription(_ issueID: UUID, meetingID: UUID) async {
+        guard let archive, !retryingTranscriptionIDs.contains(issueID),
+              !(meetingID == record?.id && (isRecording || isPreparing)) else { return }
+        retryingTranscriptionIDs.insert(issueID)
+        pendingUserWrites += 1
+        defer { retryingTranscriptionIDs.remove(issueID); pendingUserWrites -= 1 }
+        do {
+            let configuredModel = UserDefaults.standard.string(forKey: SettingsKey.onlineTranscriptionModel) ?? ""
+            let modelID = SiliconFlowSpeechRecognizer.supportedModels.contains(configuredModel) ? configuredModel : SiliconFlowSpeechRecognizer.modelID
+            let recognizer = SiliconFlowSpeechRecognizer(apiKeyProvider: {
+                try await CredentialReader().read(account: SummaryProvider.siliconFlow.rawValue)
+            }, modelID: modelID)
+            let saved = try await archive.retryTranscription(issueID: issueID, in: meetingID, recognizer: recognizer)
+            let resolved = await speakerDirectory?.resolve(saved) ?? saved
+            if record?.id == meetingID { apply(resolved) }
+            if openedRecord?.id == meetingID { openedRecord = resolved }
+            await refreshHistory()
+        } catch { issue = "重新转录未完成，原音和已有记录均已保留：\(error.localizedDescription)" }
     }
 
     func archiveMeeting(_ id: UUID) async {
@@ -492,12 +517,6 @@ final class MeetingSession: ObservableObject {
            submittedSpeech[record.id] != record.utterances {
             submittedSpeech[record.id] = record.utterances
             enqueueAssistance(record)
-        }
-        if !isPreparingToQuit, !rememberedVoices.isEmpty, record.mode == .inPerson {
-            for speech in record.utterances where !checkedVoices.contains(speech.id) && speech.end - speech.start >= 3 {
-                checkedVoices.insert(speech.id)
-                Task { [weak self] in await self?.prepareVoiceCandidate(speech, meetingID: record.id, allowReanalysis: false) }
-            }
         }
     }
 
@@ -596,7 +615,7 @@ final class MeetingSession: ObservableObject {
         if let existing = assistants[record.id] { observeAssistant(existing, for: record.id); return existing }
         let restored = try await archive?.loadAssistant(for: record.id) ?? AssistantState()
         if let existing = assistants[record.id] { observeAssistant(existing, for: record.id); return existing }
-        let assistant = MeetingAssistant(model: SettingsAssistantModel(), knowledgeLibrary: knowledgeLibrary, initialState: restored, initialMeeting: record)
+        let assistant = MeetingAssistant(model: assistantModel, knowledgeLibrary: knowledgeLibrary, initialState: restored, initialMeeting: record)
         assistants[record.id] = assistant
         observeAssistant(assistant, for: record.id)
         return assistant
@@ -696,7 +715,7 @@ final class MeetingSession: ObservableObject {
         await testCapture?.stop()
         testCapture = nil
         isTestingAudio = false
-        inputLevels = [:]
+        audioLevels.levels = [:]
         startTask?.cancel()
         questionTask?.cancel()
         questionRequest = UUID()
@@ -753,9 +772,9 @@ final class MeetingSession: ObservableObject {
                 guard questionRequest == requestID, !Task.isCancelled else { return }
                 if let scope = meetingScopes[snapshot.id] { await assistant.setKnowledgeScope(scope) }
                 guard questionRequest == requestID, !Task.isCancelled else { return }
-                await assistant.ask(text, in: snapshot, selectedUtteranceID: selectedUtteranceID)
+                await assistant.ask(text, in: snapshot, selectedUtteranceID: selectedUtteranceID, requestID: requestID)
                 try await publishAssistant(assistant, for: snapshot.id)
-            } catch { issue = error.localizedDescription }
+            } catch { if questionRequest == requestID, !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
 
@@ -775,12 +794,13 @@ final class MeetingSession: ObservableObject {
 
     func cancelQuestion() {
         guard let record else { return }
+        let requestID = questionRequest
         questionTask?.cancel()
         questionRequest = UUID()
         isAsking = false
         Task {
             guard let assistant = assistants[record.id] else { return }
-            await assistant.cancelQuestion()
+            await assistant.cancelQuestion(requestID: requestID)
             try? await publishAssistant(assistant, for: record.id)
         }
     }
@@ -1106,35 +1126,62 @@ final class MeetingSession: ObservableObject {
     func refreshContacts() async {
         speakerContacts = await speakerDirectory?.contacts() ?? []
         rememberedVoices = await speakerDirectory?.rememberedVoices() ?? []
+        remoteVoices = await speakerDirectory?.remoteVoices() ?? []
     }
 
-    private func voiceObservation(_ utterance: Utterance, meetingID: UUID, allowReanalysis: Bool) async throws -> VoiceObservation? {
-        if record?.id == meetingID, let cached = await recording?.voiceObservation(for: utterance.id) { return cached }
-        guard allowReanalysis, utterance.end - utterance.start >= 3, let archive else { return nil }
-        let samples = try await archive.audioSamples(for: utterance, in: meetingID)
-        let analyzer: SpeakerKitDiarizer
-        if let activeSpeakerAnalyzer, record?.id == meetingID { analyzer = activeSpeakerAnalyzer }
-        else if let referenceAnalyzer { analyzer = referenceAnalyzer }
-        else { let created = SpeakerKitDiarizer(); referenceAnalyzer = created; analyzer = created }
-        return try await analyzer.voiceObservation(samples)
+    private func remoteVoiceService() async throws -> TencentVoiceprintService {
+        let credentials = try await CredentialReader().tencentCredentials()
+        guard let credentials else { throw TencentSpeakerConnectionFactory.ConfigurationError.missingCredentials }
+        return TencentVoiceprintService(credentials: credentials)
     }
 
-    func prepareVoiceCandidate(_ utterance: Utterance, meetingID: UUID, allowReanalysis: Bool = true) async {
-        guard !rememberedVoices.isEmpty, !utterance.speaker.id.hasPrefix("contact:") else { return }
+    private func remoteVoiceSamples(_ utterance: Utterance, meetingID: UUID) async throws -> [Float] {
+        guard let archive, let current = try await meeting(meetingID)?.utterances.first(where: { $0.id == utterance.id }),
+              current.source == utterance.source, current.start == utterance.start, current.end == utterance.end,
+              current.end - current.start >= 3, current.end - current.start <= 30 else { throw VoiceReferenceError.insufficientQuality }
+        return try await archive.audioSamples(for: current, in: meetingID)
+    }
+
+    func enrollRemoteVoice(_ utterance: Utterance, meetingID: UUID, contactID: UUID,
+                           service: (any RemoteVoiceEnrolling)? = nil) async throws {
+        pendingUserWrites += 1
+        defer { pendingUserWrites -= 1 }
+        guard let speakerDirectory else { throw WorkspaceError.invalidTransition }
+        let samples = try await remoteVoiceSamples(utterance, meetingID: meetingID)
+        let selected: any RemoteVoiceEnrolling
+        if let service { selected = service } else { selected = try await remoteVoiceService() }
+        _ = try await speakerDirectory.enrollRemoteVoice(contactID: contactID, samples: samples, groupID: "meeting_scribe", using: selected)
+        await refreshContacts()
+    }
+
+    func matchRemoteVoice(_ utterance: Utterance, meetingID: UUID) async throws -> [RemoteVoiceContactCandidate] {
+        guard let speakerDirectory else { throw WorkspaceError.invalidTransition }
+        let samples = try await remoteVoiceSamples(utterance, meetingID: meetingID)
+        let service = try await remoteVoiceService()
+        return try await speakerDirectory.remoteVoiceCandidates(samples: samples, groupID: "meeting_scribe", using: service)
+    }
+
+    func deleteRemoteVoice(_ id: UUID, service: (any RemoteVoiceDeleting)? = nil) async throws {
+        pendingUserWrites += 1
+        defer { pendingUserWrites -= 1 }
+        guard let speakerDirectory else { throw WorkspaceError.invalidTransition }
+        let selected: any RemoteVoiceDeleting
+        if let service { selected = service } else { selected = try await remoteVoiceService() }
         do {
-            guard let observation = try await voiceObservation(utterance, meetingID: meetingID, allowReanalysis: allowReanalysis) else { return }
-            voiceCandidates[utterance.id] = await speakerDirectory?.matchVoice(observation)
-        } catch { /* No reliable match preserves the temporary speaker identity. */ }
-    }
-
-    func rememberVoice(_ utterance: Utterance, meetingID: UUID, contactID: UUID) async -> Bool {
-        do {
-            guard let directory = speakerDirectory,
-                  let observation = try await voiceObservation(utterance, meetingID: meetingID, allowReanalysis: true) else { throw VoiceReferenceError.insufficientQuality }
-            _ = try await directory.rememberVoice(for: contactID, observation: observation)
+            try await speakerDirectory.forgetRemoteVoice(id, using: selected)
             await refreshContacts()
-            return true
-        } catch { issue = "声纹未记住：\(error.localizedDescription)"; return false }
+        } catch {
+            await refreshContacts()
+            throw error
+        }
+    }
+
+    func clearConfirmedDeletedRemoteVoice(_ id: UUID) async throws {
+        pendingUserWrites += 1
+        defer { pendingUserWrites -= 1 }
+        guard let speakerDirectory else { throw WorkspaceError.invalidTransition }
+        try await speakerDirectory.clearConfirmedDeletedRemoteVoice(id)
+        await refreshContacts()
     }
 
     func forgetVoice(_ id: UUID) async {
@@ -1142,8 +1189,6 @@ final class MeetingSession: ObservableObject {
         defer { pendingUserWrites -= 1 }
         do {
             try await speakerDirectory?.forgetVoice(id)
-            voiceCandidates = [:]
-            checkedVoices = []
             await refreshContacts()
         } catch { issue = "无法删除声纹参考：\(error.localizedDescription)" }
     }

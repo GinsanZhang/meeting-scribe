@@ -4,6 +4,7 @@ import MeetingScribeCore
 struct AssistantFeed: View {
     @ObservedObject var session: MeetingSession
     @Binding var showingControls: Bool
+    var openKnowledge: () -> Void
     @State private var question = ""
     @State private var evidence: EvidenceSelection?
 
@@ -55,8 +56,12 @@ struct AssistantFeed: View {
                     ForEach(visible) { card in
                         VStack(alignment: .leading, spacing: 9) {
                             HStack {
-                                Text(card.kind == .question ? "会议问题" : card.kind == .reminder ? "提醒" : "建议追问")
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.teal)
+                                Label(card.kind == .question ? "会议问题 · 自动识别" : card.kind == .reminder ? "主动提醒" : "建议你追问",
+                                      systemImage: card.kind == .question ? "bubble.left.and.bubble.right" : card.kind == .reminder ? "bell" : "sparkle")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(card.kind == .reminder ? Color.orange : Color.teal)
+                                    .padding(.horizontal, 9).padding(.vertical, 5)
+                                    .background((card.kind == .reminder ? Color.orange : Color.teal).opacity(0.09), in: Capsule())
                                 if card.priority == .important {
                                     Label("重要", systemImage: "exclamationmark.triangle.fill")
                                         .font(.caption2.weight(.semibold))
@@ -83,7 +88,10 @@ struct AssistantFeed: View {
                                         .disabled(session.assistantState.suggestionsPaused || !session.assistantState.preferences.questionsEnabled)
                                 }
                             }.font(.caption).buttonStyle(.link)
-                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .padding(15).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.06)))
                     }
                     ForEach(session.assistantState.conversation) { answer in
                         VStack(alignment: .leading, spacing: 9) {
@@ -100,17 +108,40 @@ struct AssistantFeed: View {
                         }.padding(13).frame(maxWidth: .infinity, alignment: .leading).background(.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
                     }
                     if session.isAsking {
-                        HStack { ProgressView().controlSize(.small); Text("正在回答：\(session.pendingQuestion)").font(.caption); Spacer(); Button("取消") { session.cancelQuestion() }.font(.caption) }
+                        HStack(alignment: .top) {
+                            ProgressView().controlSize(.small)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("正在回答：\(session.pendingQuestion)")
+                                Text("服务响应较慢时可取消，超时后可重新提问。")
+                                    .foregroundStyle(.secondary)
+                            }.font(.caption)
+                            Spacer()
+                            Button("取消") { session.cancelQuestion() }.font(.caption)
+                        }
                     }
                 }
             }
+            Button(action: openKnowledge) {
+                HStack {
+                    Label("知识库 · 已选 \(session.selectedKnowledgeDocumentCount) 份", systemImage: "square.stack.3d.up")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption)
+                }.padding(.horizontal, 12).padding(.vertical, 9)
+            }
+            .font(.caption.weight(.medium)).buttonStyle(.plain)
+            .background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
             HStack(alignment: .bottom, spacing: 7) {
                 TextField("问问秘书…", text: $question, axis: .vertical).lineLimit(1...4)
                     .textFieldStyle(.plain).onSubmit { submit() }
-                Button { submit() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                Button { submit() } label: {
+                    Image(systemName: "paperplane.fill").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white).frame(width: 34, height: 32)
+                        .background(Color.teal, in: RoundedRectangle(cornerRadius: 9))
+                }
                     .buttonStyle(.plain).accessibilityLabel("发送给秘书")
                     .disabled(session.record == nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+            }.padding(10).background(.white, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.teal.opacity(0.35)))
             if let id = session.questionUtteranceID, let record = session.record, let speech = record.speechEvidence(for: id).utterance {
                 HStack { Text("引用 \(formatTime(speech.start)) · \(speech.speaker.name)\(record.speechEvidence(for: id).status == .superseded ? " · 旧版本" : "")").font(.caption); Spacer(); Button("取消引用") { session.questionUtteranceID = nil }.font(.caption).buttonStyle(.link) }
             }

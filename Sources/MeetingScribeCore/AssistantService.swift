@@ -1,17 +1,96 @@
 import Foundation
 
 public enum AssistantEndpoint: Sendable {
+#if DEBUG
+    /// Historical wire-format fixture retained for deterministic protocol tests.
+    /// It is compiled only for debug/test builds; Release has no local endpoint.
     case ollama(URL)
+#endif
     case chatCompletions(URL, apiKey: String)
 }
 public struct AssistantServiceConfiguration: Sendable {
     public let endpoint: AssistantEndpoint
     public let model: String
-    public init(endpoint: AssistantEndpoint, model: String) { self.endpoint = endpoint; self.model = model }
+    public let requestTimeout: TimeInterval
+    public init(endpoint: AssistantEndpoint, model: String, requestTimeout: TimeInterval = 45) {
+        self.endpoint = endpoint; self.model = model
+        self.requestTimeout = requestTimeout.isFinite && requestTimeout > 0 ? requestTimeout : 45
+    }
 }
 
 public protocol AssistantHTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+}
+
+/// Completes the caller once, without waiting for an operation that ignores cancellation.
+private final class OperationRace<Response: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<Response, Error>?
+    private var continuation: CheckedContinuation<Response, Error>?
+    private var tasks: [Task<Void, Never>] = []
+
+    func install(_ continuation: CheckedContinuation<Response, Error>) {
+        let ready = lock.withLock { () -> Result<Response, Error>? in
+            if let result { return result }
+            self.continuation = continuation
+            return nil
+        }
+        if let ready { continuation.resume(with: ready) }
+    }
+
+    func add(_ task: Task<Void, Never>) {
+        let finished = lock.withLock { () -> Bool in
+            if result != nil { return true }
+            tasks.append(task)
+            return false
+        }
+        if finished { task.cancel() }
+    }
+
+    func finish(_ outcome: Result<Response, Error>) {
+        let pending = lock.withLock { () -> (CheckedContinuation<Response, Error>?, [Task<Void, Never>])? in
+            guard result == nil else { return nil }
+            result = outcome
+            let pending = (continuation, tasks)
+            continuation = nil
+            tasks = []
+            return pending
+        }
+        guard let pending else { return }
+        pending.1.forEach { $0.cancel() }
+        pending.0?.resume(with: outcome)
+    }
+
+    static func perform(timeout: TimeInterval, timeoutError: any Error & Sendable,
+                        operation: @escaping @Sendable () async throws -> Response) async throws -> Response {
+        let race = OperationRace<Response>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                race.install(continuation)
+                race.add(Task {
+                    do {
+                        try Task.checkCancellation()
+                        race.finish(.success(try await operation()))
+                    } catch { race.finish(.failure(error)) }
+                })
+                race.add(Task {
+                    do {
+                        try await Task.sleep(for: .seconds(timeout))
+                        race.finish(.failure(timeoutError))
+                    } catch { /* Another outcome already won. */ }
+                })
+            }
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
+        }
+    }
+}
+
+public enum AsyncDeadline {
+    public static func run<Value: Sendable>(timeout: TimeInterval, timeoutError: any Error & Sendable,
+                                            operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        try await OperationRace<Value>.perform(timeout: timeout, timeoutError: timeoutError, operation: operation)
+    }
 }
 
 public struct URLSessionAssistantTransport: AssistantHTTPTransport {
@@ -24,15 +103,28 @@ public struct URLSessionAssistantTransport: AssistantHTTPTransport {
 }
 
 public enum AssistantServiceError: LocalizedError {
-    case invalidResponse, http(Int), localServiceUnavailable, networkUnavailable, timedOut, contextTooLarge
+    case invalidResponse, http(Int), networkUnavailable, timedOut, contextTooLarge
     public var errorDescription: String? {
         switch self {
         case .invalidResponse: "辅助服务返回的内容无法解析，已保留原有记录，请重试。"
         case .http(let code): "辅助服务请求失败（HTTP \(code)），录制可继续。"
-        case .localServiceUnavailable: "无法连接本地 Ollama，请启动服务并确认所选模型已安装。录制和转录可以继续。"
         case .networkUnavailable: "暂时无法连接所选辅助服务，请检查网络后重试。录制和转录可以继续。"
         case .timedOut: "辅助服务响应超时，请稍后重试。原有记录已保留，录制可以继续。"
         case .contextTooLarge: "问题、选中原话或会议信息过长，本次未发送请求。请缩短问题或选择较短的原话后重试，原记录仍保留。"
+        }
+    }
+}
+
+/// Checks the same structured question path used by the meeting assistant,
+/// using generated test context rather than any saved meeting or document.
+public enum AssistantConnectionCheck {
+    public static func run(using model: any AssistantGenerating) async throws {
+        let meeting = MeetingRecord(title: "连接测试", mode: .online)
+        let question = AssistantQuestion(text: "会议记录为空，请说明缺少什么信息。", selectedUtteranceID: nil)
+        let context = AssistantContext(meeting: meeting, notes: [], assistance: [], suggestionsPaused: false, question: question)
+        let output = try await model.generate(context)
+        guard let answer = output.answer, !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AssistantServiceError.invalidResponse
         }
     }
 }
@@ -45,6 +137,7 @@ public struct ChatAssistantModel: AssistantGenerating {
     }
 
     public func generate(_ context: AssistantContext) async throws -> AssistantOutput {
+        try Task.checkCancellation()
         guard context.question == nil else { return try await generateBatch(context) }
         var batches: [AssistantContext] = []
         var speech: [Utterance] = []
@@ -161,32 +254,43 @@ public struct ChatAssistantModel: AssistantGenerating {
         let messages = [Message(role: "system", content: instructions), Message(role: "user", content: content)]
         let url: URL
         switch configuration.endpoint {
-        case .ollama(let endpoint), .chatCompletions(let endpoint, _): url = endpoint
+#if DEBUG
+        case .ollama(let endpoint): url = endpoint
+#endif
+        case .chatCompletions(let endpoint, _): url = endpoint
         }
-        var request = URLRequest(url: url, timeoutInterval: 90)
+        var request = URLRequest(url: url, timeoutInterval: configuration.requestTimeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         switch configuration.endpoint {
+#if DEBUG
         case .ollama:
             request.httpBody = try JSONEncoder().encode(OllamaRequest(model: configuration.model, messages: messages, format: AssistantResponseSchema.output(for: prepared.context)))
+#endif
         case .chatCompletions(_, let apiKey):
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             request.httpBody = try JSONEncoder().encode(CloudRequest(model: configuration.model, messages: messages))
         }
         let data: Data
         let response: HTTPURLResponse
-        do { (data, response) = try await transport.send(request) }
+        let preparedRequest = request
+        do {
+            (data, response) = try await AsyncDeadline.run(timeout: configuration.requestTimeout, timeoutError: AssistantServiceError.timedOut) {
+                try await transport.send(preparedRequest)
+            }
+        }
         catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
             if error.code == .timedOut { throw AssistantServiceError.timedOut }
-            if case .ollama = configuration.endpoint { throw AssistantServiceError.localServiceUnavailable }
             throw AssistantServiceError.networkUnavailable
         }
         guard (200..<300).contains(response.statusCode) else { throw AssistantServiceError.http(response.statusCode) }
         do {
             let raw: String
             switch configuration.endpoint {
+#if DEBUG
             case .ollama: raw = try JSONDecoder().decode(OllamaResponse.self, from: data).message.content
+#endif
             case .chatCompletions:
                 guard let value = try JSONDecoder().decode(CloudResponse.self, from: data).choices.first?.message.content else {
                     throw AssistantServiceError.invalidResponse
@@ -202,7 +306,14 @@ public struct ChatAssistantModel: AssistantGenerating {
                 result.contextNote = prepared.note
                 return result
             }
-            let output = try JSONDecoder().decode(AutonomousOutput.self, from: Data(json.utf8))
+            let jsonData = Data(json.utf8)
+            if minutesOnly, json.hasPrefix("[") {
+                let notes = try JSONDecoder().decode([GeneratedNote].self, from: jsonData)
+                var result = AssistantOutput(notes: notes.map { $0.proposal(in: context.meeting) })
+                result.contextNote = prepared.note
+                return result
+            }
+            let output = try JSONDecoder().decode(AutonomousOutput.self, from: jsonData)
             var result = AssistantOutput(notes: output.notes.map { $0.proposal(in: context.meeting) }, assistance: output.assistance)
             result.contextNote = prepared.note
             return result
@@ -328,6 +439,7 @@ public struct ChatAssistantModel: AssistantGenerating {
     }
 
     private struct Message: Codable { let role: String; let content: String }
+#if DEBUG
     private struct OllamaRequest: Encodable {
         struct Options: Encodable {
             let temperature = 0.2
@@ -341,6 +453,7 @@ public struct ChatAssistantModel: AssistantGenerating {
         let options = Options()
     }
     private struct OllamaResponse: Decodable { let message: Message }
+#endif
     private struct QuestionOutput: Decodable { let answer: AnswerProposal? }
     private struct AutonomousOutput: Decodable {
         let notes: [GeneratedNote]

@@ -4,13 +4,57 @@ import MeetingScribeCore
 /// Deterministic, visibly labelled interaction data for the isolated QA app only.
 @main struct SeedQA {
     static func main() async throws {
-        let root = URL(fileURLWithPath: "/private/tmp/meeting-scribe-qa-data")
+        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MEETING_SCRIBE_QA_DATA_ROOT"] ?? "/private/tmp/meeting-scribe-qa-data")
         let archive = try MeetingArchive(directory: root.appendingPathComponent("Meetings"))
         let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
         let id = UUID(uuidString: "5F5B7D79-DC2B-4BCA-80C9-87DAB53E51A4")!
         let recoveryID = UUID(uuidString: "A4A0A6F1-68CF-4A70-9B5E-1EBB96A46D6D")!
         let cleanedID = UUID(uuidString: "D2B8A0AF-4D25-4D02-9F7B-1DF9C5EACB78")!
         let expiredID = UUID(uuidString: "F3CF7F67-00B3-4C7B-BF5A-3BF3F33DAE9B")!
+        if CommandLine.arguments.contains("--add-retry-fixture") {
+            let retryID = UUID(uuidString: "8B9D19C5-C7D2-4B1D-97A9-72AF41C5823A")!
+            if try await archive.list().records.contains(where: { $0.id == retryID }) {
+                print("Retry fixture already exists; preserved edits.")
+                return
+            }
+            var meeting = MeetingRecord(id: retryID, title: "隔离测试 · 补转录", mode: .online)
+            meeting.startedAt = Date().addingTimeInterval(-8)
+            meeting.phase = .recording
+            meeting.utterances = [Utterance(text: "合成测试文字", start: 0, end: 4, source: .microphone, speaker: .you)]
+            try await archive.save(meeting)
+            let samples = (0..<128_000).map { Float(sin(Double($0) * 2 * .pi * 330 / 16_000) * 0.03) }
+            try await archive.appendAudio(samples, source: .microphone, at: 0, to: retryID)
+            _ = try await archive.recover(retryID)
+            print("Added a recovered synthetic meeting with a retryable audio gap.")
+            return
+        }
+        if CommandLine.arguments.contains("--add-long-transcript-fixture") {
+            let longID = UUID(uuidString: "D971A72A-0B9A-4C2C-BB57-F0EE35A2C812")!
+            if try await archive.list().records.contains(where: { $0.id == longID }) {
+                print("Long-transcript fixture already exists; preserved edits.")
+                return
+            }
+            var meeting = MeetingRecord(id: longID, title: "隔离测试 · 400段会议与波形", mode: .online)
+            meeting.startedAt = Date().addingTimeInterval(-900)
+            meeting.endedAt = Date()
+            meeting.phase = .archived
+            meeting.utterances = (0..<400).map { index in
+                Utterance(text: "这是第 \(index + 1) 段合成会议文字，用于检查长会议中的界面响应。", start: Double(index * 5), end: Double(index * 5 + 4), source: .microphone, speaker: .you)
+            }
+            try await archive.save(meeting)
+            let samples = (0..<(400 * 5 * 16_000)).map { Float(sin(Double($0) * 2 * .pi * 330 / 16_000) * 0.03) }
+            try await archive.appendAudio(samples, source: .microphone, at: 0, to: longID)
+            let output = AssistantOutput(notes: (0..<9).map { index in
+                NoteProposal(kind: .topic, text: "合成纪要 \(index + 1)", utteranceIDs: [meeting.utterances[index].id])
+            }, assistance: (0..<10).map { index in
+                AssistanceProposal(kind: .reminder, question: "合成提醒 \(index + 1)", text: "这是用于界面测试的建议内容。", status: .ready, utteranceIDs: [meeting.utterances[index].id])
+            })
+            let assistant = MeetingAssistant(model: FixtureModel(output: output), knowledgeLibrary: library)
+            await assistant.observe(meeting)
+            try await archive.saveAssistant(await assistant.snapshot(), for: longID)
+            print("Added a synthetic 400-segment meeting with audio and assistant cards.")
+            return
+        }
         if CommandLine.arguments.contains("--add-expired-audio-fixture") {
             if try await archive.list().records.contains(where: { $0.id == expiredID }) {
                 print("Expired-audio QA fixture already exists; preserved edits.")

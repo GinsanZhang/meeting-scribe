@@ -374,9 +374,10 @@ private actor MissedCommitmentHTTP: AssistantHTTPTransport {
     let speechID: UUID
     let initiallyIncomplete: Bool
     let initialText: String?
+    let bareFocusedNotes: Bool
     var calls = 0
-    init(speechID: UUID, initiallyIncomplete: Bool = false, initialText: String? = nil) {
-        self.speechID = speechID; self.initiallyIncomplete = initiallyIncomplete; self.initialText = initialText
+    init(speechID: UUID, initiallyIncomplete: Bool = false, initialText: String? = nil, bareFocusedNotes: Bool = false) {
+        self.speechID = speechID; self.initiallyIncomplete = initiallyIncomplete; self.initialText = initialText; self.bareFocusedNotes = bareFocusedNotes
     }
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         calls += 1
@@ -389,10 +390,24 @@ private actor MissedCommitmentHTTP: AssistantHTTPTransport {
             "due": ["quote": "下周三上午", "utteranceID": speechID.uuidString]]] : initiallyIncomplete
             ? [["kind": "action", "text": initialText ?? "我负责报告，下周三上午交付报告。", "utteranceIDs": [speechID.uuidString], "ownerUtteranceID": speechID.uuidString]] : []
         let raw: [String: Any] = ["notes": notes, "assistance": []]
-        let content = String(decoding: try JSONSerialization.data(withJSONObject: raw), as: UTF8.self)
+        let content = String(decoding: try JSONSerialization.data(withJSONObject: focused && bareFocusedNotes ? notes as Any : raw as Any), as: UTF8.self)
         let data = try JSONSerialization.data(withJSONObject: ["message": ["role": "assistant", "content": content]])
         return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
+}
+
+@Test func aFocusedMinutesPassAcceptsACloudModelsBareNotesArray() async throws {
+    var meeting = MeetingRecord(title: "补查返回纪要数组", mode: .online)
+    let speech = Utterance(text: "我负责报告，下周三上午交付报告。", start: 0, end: 3, source: .microphone, speaker: .you)
+    meeting.utterances = [speech]
+    let transport = MissedCommitmentHTTP(speechID: speech.id, bareFocusedNotes: true)
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .ollama(URL(string: "http://localhost:11434/api/chat")!), model: "fixture"), transport: transport)
+    let assistant = MeetingAssistant(model: model)
+    await assistant.observe(meeting)
+    let state = await assistant.snapshot()
+    #expect(state.notes.first?.due == "下周三上午")
+    #expect(state.notes.first?.ownerUtteranceID == speech.id)
+    #expect(state.issue == nil)
 }
 
 @Test func anIncompleteCommitmentIsSupplementedWithoutAddingADuplicateTask() async throws {
@@ -583,18 +598,157 @@ private actor FixtureAssistantHTTP: AssistantHTTPTransport {
     #expect(body["model"] as? String == "chosen-cloud-model")
 }
 
-@Test func anUnavailableLocalAssistantGivesARecoverableMessage() async {
-    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .ollama(URL(string: "http://localhost:11434/api/chat")!), model: "fixture"), transport: UnavailableAssistantHTTP())
+@Test func assistantConnectionCheckUsesOnlySyntheticContextAndRequiresAnAnswer() async throws {
+    let response = AssistantOutput(answer: AnswerProposal(text: "测试会议定于周五。", utteranceIDs: [], status: .insufficientEvidence))
+    let model = ConnectionCheckModel(output: response)
+    try await AssistantConnectionCheck.run(using: model)
+    let context = try #require(await model.context)
+    #expect(context.meeting.title == "连接测试")
+    #expect(context.meeting.utterances.isEmpty)
+    #expect(context.knowledge.isEmpty)
+    #expect(context.question != nil)
+}
+
+@Test func assistantConnectionCheckRejectsMissingAnswers() async throws {
+    let model = ConnectionCheckModel(output: AssistantOutput())
+    await #expect(throws: AssistantServiceError.self) { try await AssistantConnectionCheck.run(using: model) }
+}
+
+@Test func assistantConnectionCheckExercisesTheCloudQuestionProtocol() async throws {
+    let output = AssistantOutput(answer: AnswerProposal(text: "没有会议记录，无法确认。", utteranceIDs: [], status: .insufficientEvidence))
+    let answer = String(decoding: try JSONEncoder().encode(output), as: UTF8.self)
+    let data = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["role": "assistant", "content": answer]]]])
+    let transport = FixtureAssistantHTTP(data: data)
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/chat")!, apiKey: "synthetic-key"), model: "test-model"), transport: transport)
+    try await AssistantConnectionCheck.run(using: model)
+    let request = try #require(await transport.request)
+    let body = try #require(request.httpBody)
+    let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+    #expect(json["model"] as? String == "test-model")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-key")
+    #expect(String(decoding: body, as: UTF8.self).contains("连接测试"))
+}
+
+private actor ConnectionCheckModel: AssistantGenerating {
+    let output: AssistantOutput
+    var context: AssistantContext?
+    init(output: AssistantOutput) { self.output = output }
+    func generate(_ context: AssistantContext) async throws -> AssistantOutput {
+        self.context = context
+        return output
+    }
+}
+
+@Test func anUnavailableOnlineAssistantGivesARecoverableMessage() async {
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/v1/chat/completions")!, apiKey: "fixture"), model: "fixture"), transport: UnavailableAssistantHTTP())
     let assistant = MeetingAssistant(model: model)
     await assistant.ask("会议有哪些待办？", in: MeetingRecord(title: "连接失败", mode: .online))
     let answer = await assistant.snapshot().conversation.last
     #expect(answer?.status == .failed)
-    #expect(answer?.text.contains("Ollama") == true)
+    #expect(answer?.text.contains("辅助服务") == true)
     #expect(answer?.text.contains("继续") == true)
 }
 
 private struct UnavailableAssistantHTTP: AssistantHTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw URLError(.cannotConnectToHost) }
+}
+
+@Test func aSlowOnlineAnswerTimesOutAndPreservesTheMeeting() async throws {
+    var meeting = MeetingRecord(title: "超时仍保留原话", mode: .online)
+    meeting.utterances = [Utterance(text: "交付时间需要确认。", start: 0, end: 2, source: .system, speaker: .remote)]
+    let model = ChatAssistantModel(
+        configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/v1/chat/completions")!, apiKey: "fixture"), model: "fixture", requestTimeout: 0.05),
+        transport: SlowAssistantHTTP()
+    )
+    let assistant = MeetingAssistant(model: model)
+    await assistant.ask("交付时间是什么？", in: meeting)
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .failed)
+    #expect(answer.text.contains("超时"))
+    #expect(meeting.utterances.first?.text == "交付时间需要确认。")
+}
+
+private struct SlowAssistantHTTP: AssistantHTTPTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await Task.sleep(for: .seconds(2))
+        throw URLError(.cannotConnectToHost)
+    }
+}
+
+@Test func anUnresponsiveTransportCannotExtendTheAssistantDeadline() async throws {
+    let model = ChatAssistantModel(
+        configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/v1/chat/completions")!, apiKey: "fixture"), model: "fixture", requestTimeout: 0.05),
+        transport: CancellationIgnoringAssistantHTTP()
+    )
+    let assistant = MeetingAssistant(model: model)
+    let start = ContinuousClock.now
+    await assistant.ask("有什么待办？", in: MeetingRecord(title: "请求超时", mode: .online))
+    let elapsed = start.duration(to: .now)
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .failed)
+    #expect(answer.text.contains("超时"))
+    #expect(elapsed < .seconds(1))
+}
+
+private struct CancellationIgnoringAssistantHTTP: AssistantHTTPTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { continuation.resume() }
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+}
+
+@Test func aQuestionAlreadyCancelledDoesNotSendMeetingData() async throws {
+    let transport = CountingCancelledAssistantHTTP()
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/v1/chat/completions")!, apiKey: "fixture"), model: "fixture"), transport: transport)
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try await AssistantConnectionCheck.run(using: model)
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(await transport.calls == 0)
+}
+
+private actor CountingCancelledAssistantHTTP: AssistantHTTPTransport {
+    private(set) var calls = 0
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        calls += 1
+        throw URLError(.cannotConnectToHost)
+    }
+}
+
+@Test func cancellingAnUnresponsiveAssistantReturnsWithoutWaitingForTransport() async throws {
+    let model = ChatAssistantModel(
+        configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/v1/chat/completions")!, apiKey: "fixture"), model: "fixture", requestTimeout: 5),
+        transport: CancellationIgnoringAssistantHTTP()
+    )
+    let assistant = MeetingAssistant(model: model)
+    let task = Task { await assistant.ask("有什么待办？", in: MeetingRecord(title: "取消请求", mode: .online)) }
+    try await Task.sleep(for: .milliseconds(50))
+    let start = ContinuousClock.now
+    task.cancel()
+    await assistant.cancelQuestion()
+    await task.value
+    #expect(start.duration(to: .now) < .seconds(1))
+    #expect(await assistant.snapshot().conversation.last?.status == .cancelled)
+}
+
+@Test func cancellingASlowOnlineAnswerKeepsItCancelled() async throws {
+    let model = ChatAssistantModel(
+        configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(URL(string: "https://example.invalid/v1/chat/completions")!, apiKey: "fixture"), model: "fixture", requestTimeout: 1),
+        transport: SlowAssistantHTTP()
+    )
+    let assistant = MeetingAssistant(model: model)
+    let meeting = MeetingRecord(title: "取消提问", mode: .online)
+    let task = Task { await assistant.ask("有什么待办？", in: meeting) }
+    try await Task.sleep(for: .milliseconds(50))
+    task.cancel()
+    await assistant.cancelQuestion()
+    await task.value
+    let answer = try #require(await assistant.snapshot().conversation.last)
+    #expect(answer.status == .cancelled)
 }
 
 @Test func removingReferenceScopeDoesNotResendAnOldCitedDocumentThroughCachedAdvice() async throws {

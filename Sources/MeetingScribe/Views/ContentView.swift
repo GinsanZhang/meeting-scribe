@@ -21,9 +21,9 @@ private enum WorkspaceSection: String, CaseIterable {
 }
 
 private enum MeetingTheme {
-    static let graphite = Color(red: 0.13, green: 0.16, blue: 0.17)
-    static let paper = Color(red: 0.975, green: 0.968, blue: 0.953)
-    static let teal = Color(red: 0.04, green: 0.43, blue: 0.38)
+    static let graphite = Color(red: 0.12, green: 0.16, blue: 0.18)
+    static let paper = Color(red: 0.982, green: 0.970, blue: 0.966)
+    static let teal = Color(red: 0.02, green: 0.43, blue: 0.38)
 }
 
 struct ContentView: View {
@@ -37,6 +37,8 @@ struct ContentView: View {
     @State private var showingAssistantControls = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKey.meetingMode) private var modeRaw = MeetingMode.online.rawValue
+    @AppStorage(SettingsKey.transcriptionProvider) private var transcriptionProviderRaw = TranscriptionProvider.online.rawValue
+    @AppStorage(SettingsKey.summaryProvider) private var summaryProviderRaw = SummaryProvider.siliconFlow.rawValue
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +70,7 @@ struct ContentView: View {
                 }.font(.callout).padding(12).background(.orange.opacity(0.1))
             }
             if session.playingClip != nil {
-                TimelineView(.animation(minimumInterval: 0.2, paused: reduceMotion)) { _ in
+                TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 0.2, paused: !session.isPlaying)) { _ in
                     HStack(spacing: 12) {
                         Label(session.currentPlaybackCaption, systemImage: "waveform")
                         Text("\(formatTime(session.playbackTime)) / \(formatTime(session.playbackDuration))").monospacedDigit().foregroundStyle(.secondary)
@@ -78,21 +80,25 @@ struct ContentView: View {
                     }.font(.caption).buttonStyle(.borderless).padding(.horizontal, 20).padding(.vertical, 9)
                 }.background(MeetingTheme.teal.opacity(0.06))
             }
-            HStack(spacing: 0) {
-                sidebar
-                switch section {
-                case .current:
-                    HStack(spacing: 0) {
-                        currentWorkspace.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Divider()
-                        assistantPane.frame(width: 350)
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    sidebar
+                    switch section {
+                    case .current:
+                        HStack(spacing: 0) {
+                            currentWorkspace.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Divider()
+                            let contentWidth = max(0, geometry.size.width - 200)
+                            assistantPane.frame(width: min(520, max(400, contentWidth * 0.40)))
+                        }
+                    case .history: historyWorkspace
+                    case .knowledge: KnowledgeWorkspace(session: session)
                     }
-                case .history: historyWorkspace
-                case .knowledge: KnowledgeWorkspace(session: session)
                 }
             }
         }
         .frame(minWidth: 1160, minHeight: 760)
+        .ignoresSafeArea(.container, edges: .top)
         .background(MeetingTheme.paper)
         .foregroundStyle(Color.primary)
         .tint(MeetingTheme.teal)
@@ -129,9 +135,9 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Color.clear.frame(width: 58, height: 1)
-            SecretaryImage().frame(width: 42, height: 34).scaleEffect(1.4)
-            Text("Meeting Scribe").font(.system(size: 18, weight: .semibold))
+            WindowControls().frame(width: 52, height: 20).padding(.trailing, 10)
+            SecretaryImage().frame(width: 28, height: 26).scaleEffect(1.2)
+            Text("Meeting Scribe").font(.system(size: 17, weight: .semibold))
             Text("/ ").foregroundStyle(.white.opacity(0.3)).padding(.leading, 8)
             Text(section.rawValue).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
             Spacer()
@@ -143,8 +149,8 @@ struct ContentView: View {
                 .buttonStyle(.plain).accessibilityLabel("打开设置")
                 .keyboardShortcut(",", modifiers: .command)
         }
-        .padding(.horizontal, 18)
-        .frame(height: 54)
+        .padding(.horizontal, 16)
+        .frame(height: 48)
         .foregroundStyle(.white)
         .background(MeetingTheme.graphite)
     }
@@ -185,13 +191,14 @@ struct ContentView: View {
                 Label("新建会议", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 10)
             }
             .buttonStyle(.bordered).disabled(session.isRecording || session.isPreparing)
+            .tint(Color(red: 0.62, green: 0.88, blue: 0.81))
             .keyboardShortcut("n", modifiers: .command)
             Divider().overlay(.white.opacity(0.12)).padding(.vertical, 10)
             Button { showingSettings = true } label: { Label("设置", systemImage: "gearshape").padding(10) }
                 .buttonStyle(.plain)
         }
         .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 16)
-        .frame(width: 180)
+        .frame(width: 200)
         .foregroundStyle(.white.opacity(0.9))
         .background(MeetingTheme.graphite)
     }
@@ -203,15 +210,30 @@ struct ContentView: View {
                 if let warning = record.failureMessage {
                     Text(RecordingFailureMessage.userFacing(warning)).font(.caption).foregroundStyle(.orange).padding(.horizontal, 24).padding(.bottom, 10)
                 }
-                AudioLevelStrip(session: session, showSystem: record.mode == .online && session.systemAudioEnabled).padding(.horizontal, 24).padding(.bottom, 12)
+                if record.phase == .recording {
+                    AudioLevelStrip(state: session.audioLevels,
+                                    showSystem: record.mode == .online && (record.recordingSettings?.systemAudioEnabled ?? session.systemAudioEnabled))
+                        .padding(.horizontal, 24).padding(.bottom, 12)
+                }
                 SourceIssuesView(session: session, record: record).padding(.horizontal, 24)
+                if record.audioRemovedAt != nil {
+                    Label("录音已清理，文字和纪要仍保留。", systemImage: "waveform.slash")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 24).padding(.bottom, 10)
+                }
                 Divider().padding(.horizontal, 24)
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("实时纪要").font(.system(size: 20, weight: .semibold))
+                        Text(session.isRecording ? "实时纪要" : "会议纪要").font(.system(size: 20, weight: .semibold))
+                        if session.autonomousMinutesEnabled && session.isRecording {
+                            Label(session.isSummarizing ? "自主整理中" : "自主整理已开启", systemImage: "circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(MeetingTheme.teal)
+                                .padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(MeetingTheme.teal.opacity(0.09), in: Capsule())
+                        }
                         if session.isSummarizing {
                             ProgressView().controlSize(.small)
-                            Text("正在整理").font(.caption).foregroundStyle(.secondary)
                         } else if let updatedAt = session.assistantState.updatedAt {
                             Label("更新于 \(updatedAt.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
                                 .font(.caption)
@@ -237,13 +259,17 @@ struct ContentView: View {
                 }.padding(24)
                 Divider().padding(.horizontal, 24)
                 HStack(spacing: 10) {
-                    Text("实时转录").font(.system(size: 19, weight: .semibold))
+                    Text(session.isRecording ? "实时转录" : "逐字稿").font(.system(size: 19, weight: .semibold))
                     Label("逐段回听", systemImage: "headphones").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Text("\(record.utterances.count) 段").font(.caption).foregroundStyle(.secondary)
                 }.padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 10)
-                if record.utterances.isEmpty {
-                    ContentUnavailableView("正在聆听", systemImage: "waveform", description: Text("发言会带着时间和原声，逐段出现在这里。"))
+                if record.utterances.isEmpty && session.streamingDrafts.isEmpty {
+                    ContentUnavailableView(
+                        session.isRecording ? "等待转录" : "暂无转录",
+                        systemImage: "waveform",
+                        description: Text(session.isRecording ? "识别到的发言会逐段出现在这里。" : "这场会议没有已保存的发言文本。")
+                    )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     TranscriptPane(session: session, record: record).padding(.horizontal, 14)
@@ -276,7 +302,7 @@ struct ContentView: View {
                     sectionLabel("录制音源", icon: "mic")
                     AudioInputPicker(session: session)
                     HStack {
-                        AudioLevelStrip(session: session, showSystem: false)
+                        AudioLevelStrip(state: session.audioLevels, showSystem: false)
                         Spacer()
                         Button(session.isTestingAudio ? "停止检查" : "检查麦克风") {
                             if session.isTestingAudio { session.stopAudioTest() } else { session.checkMicrophone() }
@@ -297,9 +323,11 @@ struct ContentView: View {
                         Spacer()
                         Button("调整") { showingSettings = true }.buttonStyle(.link).disabled(session.isPreparing)
                     }
-                    Text("本地转录 · \(summaryProvider.displayName)").font(.system(size: 14))
+                    Text("转录服务 · \(TranscriptionProvider.active(for: transcriptionProviderRaw).displayName)")
+                        .font(.system(size: 14))
+                    Text("纪要与问答 · \(summaryProvider.displayName)").font(.system(size: 14))
                     if summaryProvider.needsAPIKey {
-                        Text("使用云端辅助时，会向所选服务发送相关会议文字和已选资料片段。")
+                        Text("录制音频片段会发往转录服务。纪要与问答会向辅助服务发送相关会议文字和已选资料片段。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Toggle("自主整理实时纪要", isOn: $session.autonomousMinutesEnabled).toggleStyle(.checkbox).disabled(session.isPreparing)
@@ -311,12 +339,19 @@ struct ContentView: View {
                         ForEach(session.knowledgeProjects) { project in Text(project.name).tag(Optional(project.id)) }
                     }.disabled(session.isPreparing)
                 }
+            }
+            .padding(32)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
                 HStack {
                     if session.isPreparing {
                         ProgressView().controlSize(.small)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(session.status).font(.callout).foregroundStyle(.secondary)
-                            Text(session.preparationStageTitle).font(.caption2).foregroundStyle(.tertiary)
+                            Text(session.preparationStageDetail)
+                                .font(.caption2).foregroundStyle(.tertiary)
                         }
                         Spacer()
                         Button("取消准备") { session.cancelPreparation() }.buttonStyle(.bordered)
@@ -327,9 +362,11 @@ struct ContentView: View {
                             .buttonStyle(.borderedProminent).controlSize(.large).disabled(!session.canStart)
                             .keyboardShortcut("r", modifiers: .command)
                     }
-                }.padding(.top, 10)
+                }
+                .padding(.horizontal, 32)
+                .padding(.vertical, 12)
             }
-            .padding(32)
+            .background(MeetingTheme.paper)
         }
     }
 
@@ -347,6 +384,18 @@ struct ContentView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 8) {
+                    meetingStatusBadge(record)
+                    if session.isRecording, let startedAt = record.startedAt {
+                        TimelineView(.animation(minimumInterval: 1, paused: record.endedAt != nil)) { timeline in
+                            let elapsed = max(0, (record.endedAt ?? timeline.date).timeIntervalSince(startedAt))
+                            Text(formatTime(elapsed))
+                                .font(.caption.monospacedDigit())
+                                .accessibilityLabel("录制时长")
+                                .accessibilityValue(formatTime(elapsed))
+                        }
+                    }
+                }
                 Text(session.status).font(.caption).foregroundStyle(.secondary)
                 if session.isRecording {
                     Button(session.isFinishing ? "正在收尾…" : "停止录制", systemImage: "stop.fill") { session.stop() }
@@ -364,29 +413,50 @@ struct ContentView: View {
         }.padding(24)
     }
 
+    private func meetingStatusBadge(_ record: MeetingRecord) -> some View {
+        let title: String
+        let color: Color
+        let icon: String
+        switch record.phase {
+        case .recording:
+            title = "正在记录"; color = .red; icon = "record.circle.fill"
+        case .finishing:
+            title = "正在收尾"; color = .orange; icon = "clock.fill"
+        case .review:
+            title = "待审阅"; color = .orange; icon = "doc.text.magnifyingglass"
+        case .archived:
+            title = "已归档"; color = MeetingTheme.teal; icon = "checkmark.circle.fill"
+        default:
+            title = "准备中"; color = .secondary; icon = "circle.dashed"
+        }
+        return Label(title, systemImage: icon)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(color.opacity(0.10), in: Capsule())
+            .accessibilityLabel("会议状态：\(title)")
+    }
+
     private var assistantPane: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("我的秘书").font(.system(size: 21, weight: .semibold))
+        VStack(alignment: .leading, spacing: 16) {
+            Label("我的秘书", systemImage: "sparkle")
+                .font(.system(size: 22, weight: .semibold))
+                .symbolRenderingMode(.palette).foregroundStyle(.primary, .orange)
             HStack(spacing: 0) {
                 SecretaryCompanion(activity: secretaryActivity, eventID: companionEvent)
+                    .frame(width: 175, height: 124)
                 Text(secretaryCaption)
-                    .font(.system(size: 13, weight: .medium)).lineSpacing(5)
+                    .font(.system(size: 14, weight: .medium)).lineSpacing(5)
+                Spacer(minLength: 0)
             }.padding(.horizontal, -12)
-            Divider()
-            AssistantFeed(session: session, showingControls: $showingAssistantControls).frame(maxHeight: .infinity)
-            Button { showingAssistantControls = false; section = .knowledge } label: {
-                HStack {
-                    Label("知识库", systemImage: "square.stack.3d.up")
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption)
-                }.padding(13)
-            }
-            .buttonStyle(.plain)
-            .background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
-            Text("由你决定如何表达。").font(.caption).foregroundStyle(.secondary)
+            AssistantFeed(session: session, showingControls: $showingAssistantControls) {
+                showingAssistantControls = false
+                section = .knowledge
+            }.frame(maxHeight: .infinity)
         }
-        .padding(24).frame(maxHeight: .infinity)
-        .background(Color.white.opacity(0.28))
+        .padding(22).frame(maxHeight: .infinity)
+        .background(Color(red: 0.988, green: 0.978, blue: 0.974))
     }
 
     private var historyWorkspace: some View {
@@ -468,7 +538,7 @@ struct ContentView: View {
                         Spacer()
                         Text("\(record.utterances.count) 段发言").font(.caption).foregroundStyle(.secondary)
                     }
-                    TranscriptPane(session: session, record: record, autoFollow: false)
+                    TranscriptPane(session: session, record: record, autoFollow: false, assistantState: session.openedAssistantState)
                 }.padding(26)
             } else {
                 ContentUnavailableView("选择一场会议", systemImage: "clock", description: Text("记录、身份和逐段原音都留在这里。"))
@@ -513,15 +583,16 @@ struct ContentView: View {
     }
 
     private var summaryProvider: SummaryProvider {
-        SummaryProvider(rawValue: UserDefaults.standard.string(forKey: SettingsKey.summaryProvider) ?? "") ?? .ollama
+        SummaryProvider.active(for: summaryProviderRaw)
     }
 
     private func settingsSummary(_ settings: MeetingRecordingSettings, mode: MeetingScribeCore.MeetingMode) -> String {
         let modeName = mode == .online ? "线上" : "线下"
         let audio = settings.systemAudioEnabled ? "麦克风 + 系统音" : "麦克风"
-        let assistant = [settings.assistantProvider, settings.assistantModel].compactMap { $0 }.joined(separator: " / ")
+        let assistant = [settings.assistantProvider.map { SummaryProvider.active(for: $0).displayName }, settings.assistantModel].compactMap { $0 }.joined(separator: " / ")
         let assistantPart = assistant.isEmpty ? "辅助设置未记录" : "辅助 " + assistant
-        return modeName + " · " + audio + " · 转录 " + settings.transcriptionModel + " · " + assistantPart
+        let transcription = TranscriptionProvider.active(for: settings.transcriptionProvider)
+        return modeName + " · " + audio + " · 转录 " + transcription.displayName + " / " + settings.transcriptionModel + " · " + assistantPart
     }
 
     private func sectionLabel(_ text: String, icon: String) -> some View {

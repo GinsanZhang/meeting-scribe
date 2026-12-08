@@ -37,11 +37,22 @@ struct SourceIssuesView: View {
                                 utterance: Utterance(id: issue.id, text: issue.message, start: issue.start, end: issue.end,
                                                      source: issue.source, speaker: issue.source == .microphone ? .you : .remote),
                                 meetingID: record.id, allowsAssociation: false)
+                            if issue.kind == .transcription, [.review, .archived].contains(record.phase), record.audioRemovedAt == nil {
+                                Button(session.retryingTranscriptionIDs.contains(issue.id) ? "正在重新转录…" : "重新转录此片段") {
+                                    Task { await session.retryTranscription(issue.id, meetingID: record.id) }
+                                }
+                                .disabled(session.retryingTranscriptionIDs.contains(issue.id))
+                                .font(.caption)
+                            }
                         }
                     }
                 }.frame(maxHeight: 180)
                 Text(record.audioRemovedAt == nil ? "可回听原音核对；已有文字与纪要继续保留。" : "录音已清理，无法回听此区间。")
                     .font(.caption).foregroundStyle(.secondary)
+                if record.audioRemovedAt == nil, [.review, .archived].contains(record.phase) {
+                    Text("重新转录会将该片段音频发送至硅基流动，并可能产生服务费用。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }.padding(12).background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         }
     }

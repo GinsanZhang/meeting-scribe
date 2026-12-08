@@ -2,7 +2,8 @@ import Foundation
 import MeetingScribeCore
 import Darwin
 
-/// Explicit synthetic fixtures only; never loads the application's meetings, keys or settings.
+/// Explicit synthetic meeting fixtures only; the check always uses the configured
+/// online service and never starts or contacts a local model server.
 @main struct AssistantCheck {
     static func main() async {
         do { try await run() }
@@ -10,12 +11,19 @@ import Darwin
     }
 
     static func run() async throws {
-        let modelName = CommandLine.arguments.dropFirst().first ?? "qwen2.5:7b"
+        let settings = UserDefaults(suiteName: "com.meeting-scribe.app")
+        let modelOverride = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") }
+        let modelName = modelOverride ?? (settings?.string(forKey: "siliconFlowModel") ?? "Qwen/Qwen2.5-7B-Instruct")
         let root = URL(fileURLWithPath: "/private/tmp/meeting-scribe-assistant-check").appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let transport = SyntheticFixtureTransport(directory: root)
-        let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(
-            endpoint: .ollama(URL(string: "http://127.0.0.1:19144/api/chat")!), model: modelName), transport: transport)
+        let endpoint: AssistantEndpoint
+        guard let key = ProcessInfo.processInfo.environment["MEETING_SCRIBE_TEST_SILICONFLOW_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
+            throw OnlineProbeError.missingKey
+        }
+        endpoint = .chatCompletions(URL(string: "https://api.siliconflow.cn/v1/chat/completions")!, apiKey: key)
+        let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: endpoint, model: modelName), transport: transport)
         let library = try KnowledgeLibrary(directory: root.appendingPathComponent("knowledge"))
         var meeting = MeetingRecord(title: "合成验收 · 交付安排", mode: .online)
         let owner = Utterance(text: "我负责测试，十二月三日提交测试结果。", start: 0, end: 3, source: .microphone, speaker: .you)
@@ -85,7 +93,7 @@ import Darwin
         } else { failures.append("冲突问题无回答") }
         let report = """
         Model: \(modelName)
-        Endpoint: isolated localhost:19144
+        Endpoint: SiliconFlow online (synthetic content only)
         Sources: synthetic meeting and synthetic TXT only; no microphone or application data
         Checks: \(failures.isEmpty ? "passed limited fixture checks; manual review still required" : failures.joined(separator: "; "))
         Results: \(root.path)
@@ -94,6 +102,11 @@ import Darwin
         print(report)
         if !failures.isEmpty { exit(1) }
     }
+}
+
+private enum OnlineProbeError: LocalizedError {
+    case missingKey
+    var errorDescription: String? { "缺少环境变量 MEETING_SCRIBE_TEST_SILICONFLOW_KEY，未发送在线请求。" }
 }
 
 private actor SyntheticFixtureTransport: AssistantHTTPTransport {

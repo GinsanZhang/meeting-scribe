@@ -159,6 +159,37 @@ import MeetingScribeCore
     #expect(recovered.utterances.map(\.text) == ["已完成的文字"])
 }
 
+@Test func interruptedOnlineSpeakerStreamKeepsEarlierUnconfirmedAudioReviewable() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let archive = try MeetingArchive(directory: directory)
+    let settings = MeetingRecordingSettings(transcriptionModel: "16k_zh_en_speaker_2.0", systemAudioEnabled: true, transcriptionProvider: "tencent")
+    var workspace = MeetingWorkspace(title: "流式处理中退出", mode: .online, recordingSettings: settings)
+    try workspace.start(at: Date(timeIntervalSince1970: 1_000))
+    let confirmed = Utterance(text: "已经确认的发言", start: 1, end: 2, source: .system, speaker: .remote)
+    try workspace.append(confirmed)
+    try await archive.save(workspace.record)
+    try await archive.appendAudio([Float](repeating: 0.3, count: 48_000), source: .system, at: 0, to: workspace.record.id)
+    let recovered = try await archive.recover(workspace.record.id)
+    let issue = try #require(recovered.processingIssues?.first { $0.source == .system })
+    #expect(issue.start == 0 && issue.end == 3)
+    #expect(recovered.utterances == [confirmed])
+    let clip = Utterance(text: "原音", start: issue.start, end: issue.end, source: .system, speaker: .remote)
+    #expect(try await archive.audioSamples(for: clip, in: recovered.id).count == 48_000)
+    let retried = try await archive.retryTranscription(issueID: issue.id, in: recovered.id, recognizer: RecoveryFixtureRecognizer())
+    #expect(retried.utterances.map(\.text) == ["补回的发言", "已经确认的发言", "补回的发言"])
+    #expect(retried.utterances.map(\.start) == [0, 1, 2])
+    #expect(retried.utterances[1].id == confirmed.id)
+    #expect(retried.processingIssues?.isEmpty == true)
+}
+
+private struct RecoveryFixtureRecognizer: SpeechRecognizing {
+    func prepare() async throws {}
+    func recognize(_ samples: [Float]) async throws -> [RecognizedSpeech] {
+        [RecognizedSpeech(text: "补回的发言", start: 0, end: Double(samples.count) / 16_000)]
+    }
+}
+
 @Test func aLateWorkspaceSaveCannotUndoArchivingOrAudioCleanup() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
