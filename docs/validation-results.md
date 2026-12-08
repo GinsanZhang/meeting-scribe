@@ -1,6 +1,8 @@
 # 第一阶段执行验证记录
 
-日期：2026-12-02。这是实测记录，完整验收仍以 [验收场景](acceptance-scenarios.md) 为目标；未完成项不能由核心替身测试代替。
+日期：2026-12-04（历史实测记录已保留）。用户已决定转录、总结和对话只使用在线模型；因此本页早期本地模型结果仅作历史参考，不能作为当前实现或验收依据。完整验收仍以 [验收场景](acceptance-scenarios.md) 为目标；未完成项不能由核心替身测试代替。
+
+> 历史记录中的 `check-speakers.sh`、`run-speech-benchmark.sh` 和 WhisperKit/SpeakerKit 命令不再可执行；它们对应的本地探针已经从脚本入口移除。当前在线探针为 `check-online-speech.sh` 和 `check-online-services.sh`，均只上传固定合成内容并要求显式在线凭据。
 
 ## 已执行的验证
 
@@ -14,14 +16,14 @@
 | PDF 排版 | 合成四页 PDF 经 Poppler 渲染逐页查看；修复短发言尾字跨页，中文、页码和边界通过。复现：先构建后执行 `sh scripts/check-export.sh` |
 | 音频回调与平台 | 软件离线音频回调收到合成帧；可用输入设备枚举和隔离 Keychain 保存/替换/读取/删除通过，未打开麦克风 |
 | 真实 Whisper | base 仍有错字；高精度模型在同一合成样例上关键用词及日期正确，五段原话均保留。单样例不代表总体质量通过 |
-| 真实辅助模型 | 官方 Ollama v0.40.19 与 qwen2.5:7b 已实际运行；最新限定夹具检查通过自动待办/日期、资料不足降级、知识前提完整性、时间线事实保留、费用证据缺失、冲突优先级和未回答问题状态护栏；仍需人工语义复核，尚未通过总体质量验收 |
+| 真实辅助模型 | 早期 Ollama 结果已归档为历史记录；当前正式应用不启动或调用本地模型。在线模型仍需使用脱敏/合成内容完成真实语义、延迟和失败恢复验收 |
 
 ### 2026-12-02 边界探针复跑
 
 - `sh scripts/check-platform.sh`（受控本机权限）：枚举到 2 个输入设备，默认设备可用；隔离合成 Keychain 保存/替换/读取/删除通过，未打印凭据。
 - `sh scripts/check-audio-callback.sh`（受控本机权限）：合成回调收到 7 次 1600 帧，输出 `Software-only audio callback completed`；未打开用户麦克风。
 - `sh scripts/check-export.sh`：Markdown/PDF 生成并落盘，PDF 为 4 页 A4、未加密；未读取正式会议。
-- 同轮 `sh scripts/check-speakers.sh` 复跑仍显示中文合成声线相似度反转（同声线 0.95057、不同声线 0.96688，轮换均归同一组）；单条记忆声纹的 0.97 高置信度护栏已阻止陌生声线推荐，但同声线也会保留为未知，因此继续保留“中文真人声纹阈值与音质待校准”的发布缺口。
+- 历史同轮 `sh scripts/check-speakers.sh` 结果显示中文合成声线相似度反转（同声线 0.95057、不同声线 0.96688，轮换均归同一组）；该本地探针入口现已禁用，单条记忆声纹的 0.97 高置信度护栏和“中文真人声纹阈值与音质待校准”结论仍保留。
 - 补充以 `MEETING_SCRIBE_EXPECTED_SPEAKERS=2` 运行：中文轮流发言的分组从 `0,0,0` 改为 `0,1,0`，说明预期人数设置对会内分组有效；同声线跨会议候选仍因 0.95057 低于 0.97 保守阈值而不推荐。英文 `daniel-a/daniel-b/samantha-a` 在同一设置下通过有限夹具检查（同声线 0.97826、不同声线 0.88506），仍不代表真人声纹质量通过。
 
 ### 2026-12-02 最新模型护栏修复复测
@@ -29,8 +31,8 @@
 - 红灯→绿灯：`aModelOmittingCommitmentFieldsGetsGroundedOwnerAndDeadline` 覆盖模型漏填负责人/期限，以及把问题日期误写入待办；领域层只从同一条“我负责/我来/我会”承诺原话恢复字段，并拒绝无出处年份。
 - 红灯→绿灯：`aConflictQuestionRetrievesEvidenceFromEverySelectedDocument` 与 `aConflictAnswerRetainsEveryRelevantSourceWhenTheModelCitesOnlyOne` 覆盖冲突问题的双资料检索和引用完整性；缺少任一来源时降为依据不足并保留全部相关资料。
 - 红灯→绿灯：资料前提不足时仍追加会议时间线原话，避免安全降级文案遮蔽已知日期。
-- 最新命令 `sh scripts/check-assistant.sh qwen2.5:7b` 在隔离端口 `127.0.0.1:19144` 通过，结果目录为 `/private/tmp/meeting-scribe-assistant-check/11FE0E7A-23B5-41FD-9EA2-4BA4E8F5761F`；仅为固定合成夹具，仍需人工语义、延迟和真实会议验收。
-- 当前 HEAD 复跑同一检查仍通过，结果目录为 `/private/tmp/meeting-scribe-assistant-check/7D821E72-9709-44BB-ACED-4436568AAE27`；固定夹具耗时：自主整理 12.05 秒、依据问题 4.14 秒。该耗时不是产品 SLA，真实会议仍需单独测量。
+- 早期命令曾在隔离端口 `127.0.0.1:19144` 运行本地模型；对应结果目录和报告保留在仓库中，但不再代表当前工作流。
+- 当前 `scripts/check-assistant.sh` 已改为硅基流动在线 Chat Completions；运行需要显式提供在线凭据，结果仍只覆盖固定合成夹具，不能替代人工语义、延迟和真实会议验收。
 
 ### 最近一次隔离原生 QA
 
@@ -69,7 +71,7 @@
 - 音频由 macOS Tingting 合成，不使用麦克风或用户会议；16 kHz、单声道、Float32，180501 帧，11.2813125 秒。
 - 原文：“安排是十二月四日验收，十二月七日上线。测试结果在十二月三日提供。是否提前发布，需要再与客户确认。”
 - 临时输入：`/private/tmp/meeting-scribe-speech-benchmark/fixture-v2.caf`；SHA256：`d0c71f1d5d1511bca89c78e83b9ed6b13ae27e7b059ab07881d1e85162c2b7cd`。旧 `fixture.caf` 经检查是零帧，已排除，不用于结论；脚本新增零帧拒绝。
-- 命令：`MEETING_SCRIBE_BUILD_DIR=/private/tmp/meeting-scribe-build MEETING_SCRIBE_CACHE_ROOT=/private/tmp/meeting-scribe-tooling sh scripts/run-speech-benchmark.sh <音频路径> --require-chinese`。
+- 历史命令：`MEETING_SCRIBE_BUILD_DIR=/private/tmp/meeting-scribe-build MEETING_SCRIBE_CACHE_ROOT=/private/tmp/meeting-scribe-tooling sh scripts/run-speech-benchmark.sh <音频路径> --require-chinese`（当前入口已禁用，不可复跑）。
 
 | 检查 | 配置修正前 | 配置修正后 |
 |---|---|---|
@@ -90,13 +92,13 @@
 
 ## 真实辅助模型基准
 
-运行 `sh scripts/check-assistant.sh [模型名]`，仅访问测试服务 `127.0.0.1:19144`。服务模型缓存、知识库、合成会议及报告均位于临时测试目录，不读取正式应用会议、设置或密钥，不访问麦克风。Qwen2.5:7b 的官方权重及逐层摘要验证通过后才注册。
+运行 `sh scripts/check-assistant.sh [模型名]` 会访问配置的硅基流动在线 Chat Completions；需要在线凭据，脚本使用合成会议和临时报告目录，不读取正式应用会议、不访问麦克风。仓库中更早的本地模型报告只保留作历史对照。
 
 四组输入覆盖：自主整理测试待办及现场验收问题；按条款回答验收前提；不存在的收费金额；两份条款对书面确认要求冲突。每轮保留实际请求、响应、应用采用状态及耗时。最初手动请求均被生成为自动建议、answer=null，见[首次原始输出](validation/assistant-before/02-response.json)。改为独立问答指令后可返回答案；有效答案旁的多余错误字段不再使手动请求整体失败。
 
 某轮[有限检查报告](validation/assistant-limited-check/report.txt)曾全部通过，但逐条人工核对发现待办补写了 2023 年，金额提问仍回答验收日期。这份报告只证明当时检查的有限条件，不构成语义通过。已收紧期限原话、问题相关性、未确认前提与冲突状态检查；领域层拒绝把非原话期限写入待办。进一步[严格检查](validation/assistant-strict-before-schema/report.txt)还复现自动卡片漏字段和冲突回答错误地标为 ready。
 
-Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次可用引用标识，手动请求禁止输出自动条目；来源与语义校验仍独立进行。适配依据：[官方结构化输出文档](https://docs.ollama.com/capabilities/structured-outputs)。真实服务已接受此 schema 并返回完整结构，见[原始输出](validation/assistant-schema/01-response.json)；早期[人工复核](validation/assistant-schema/manual-review.md)曾发现明确期限未提取、自动问题状态不准确和手动答案遗漏日期。随后加入输出长度约束、知识结论降级、冲突优先级阻断、时间线事实护栏、金额问题相关性护栏、引用资料前提完整性和“未回答问题不得标记 resolved”护栏；2026-12-02 最新限定检查结果保存在 `/private/tmp/meeting-scribe-assistant-check/D5AF42EF-9FFF-4612-A042-D6EB9099A0D2`，检查脚本显示通过，但仍只覆盖合成夹具，不能替代人工语义复核、延迟门槛或真实会议验收。
+早期本地模型请求曾使用完整 JSON Schema 约束必填字段、枚举和本次可用引用标识；这些报告和人工复核均是历史适配记录。当前在线适配继续由领域层独立执行来源与语义校验，并保留输出长度约束、知识结论降级、冲突优先级阻断、时间线事实护栏、金额问题相关性护栏、引用资料前提完整性和“未回答问题不得标记 resolved”等防线；仍不能替代在线模型的人工语义、延迟或真实会议验收。
 
 ### 金额相关性与知识前提完整性护栏复测
 
@@ -133,10 +135,10 @@ Ollama 请求现在使用完整 JSON Schema 约束必填字段、枚举和本次
 
 - 核心 120 项通过。新增期限来源引用、明确承诺一次补查、补查失败部分保留、漏字段合并、提问/确定事项区分、独立问题核对及录制设置留档；这些使用推理边界替身，不作为模型语义质量通过。
 - [聚焦纪要实际输出](validation/assistant-focused-minutes/report.txt)：自动约 10.23 秒，手动约 3.39 秒；明确待办及原文期限正确，但自动 ready 状态错误，手动遗漏已知日期。后续单独核对问题后，自动状态已正确，仍漏手动日期；再强调相关时间线后日期恢复，却出现未知前提被写成确定否定。最后一轮原始输出尚在临时测试目录，仍未通过。
-- 声纹真实模型固定仓库修订 `556fc52a13327837688f02289457cded017802e9`，使用本机系统合成语音，无麦克风、无真实联系人。复现：`python3 scripts/prepare-speaker-fixtures.py --language chinese`，再 `sh scripts/check-speakers.sh`；英文选择 `--language english`，再 `sh scripts/check-speakers.sh daniel-a daniel-b samantha-a`。系统语音服务受限时可能生成零帧，准备脚本必须校验时长及非空文件，不能据命令退出码判定成功。
+- 历史声纹实测固定仓库修订 `556fc52a13327837688f02289457cded017802e9`，使用本机系统合成语音，无麦克风、无真实联系人；原复现命令已随本地模型入口禁用，仅作不可复跑的历史证据。
 - [中文初次](validation/speaker-live/chinese-initial.json)与[独立复跑](validation/speaker-live/chinese-repeat.json)一致失败：同声线不同内容 cosine 0.95057，不同声线同内容反而为 0.96688；三段轮换均归到说话人 0，误给同一联系人候选。复跑排除了受限推理服务造成偏差的假设。未根据这一个样本强调阈值，也未掩盖失败。
 - [英文组](validation/speaker-live/english.json)通过有限检查：同声线 0.97826、不同声线 0.88506，轮换为 0/1/0；记忆重开后同声线仅推荐待确认候选，不同声线无候选，忘记后不再匹配。模型热准备约 0.125 秒，25.064 秒混音处理约 0.191 秒；均为合成样例，不代表真实人声或总体质量通过。
-- 2026-12-02 在当前 HEAD 重新生成英文合成夹具并以 `MEETING_SCRIBE_EXPECTED_SPEAKERS=2 sh scripts/check-speakers.sh daniel-a daniel-b samantha-a` 复跑：同声线 0.97826、不同声线 0.88506，轮换仍为 0/1/0；探针通过其有限检查。报告位于 `/private/tmp/meeting-scribe-speaker-check/11E7670A-AED3-4A04-ACBF-C3ACBD76AE90`，只使用系统合成语音，不替代真人声纹验收。
+- 2026-12-02 的英文合成声纹结果（同声线 0.97826、不同声线 0.88506，轮换为 0/1/0）仍只作为历史证据；原报告位于临时目录，不能通过已禁用的本地脚本复跑，也不替代真人声纹验收。
 - 初次中文报告的 modelID 误写 W16A16；核对锁定 SDK 与实际缓存后证实本机默认 segmenter/embedder 均为 W8A16。生产标识已补仓库修订、各子模型及 OS 对应变体；英文报告使用修正标识。旧中文报告原样保留并由本段更正，不能把错误标签当成另一模型实测结果。
 - 新 QA 界面工具再次返回 cgWindowNotFound；精确采样该 QA 进程，主线程正常事件循环。没有据此声称应用已卡死或用户仍锁屏。实际录音授权仍待答复，未启动麦克风或系统采集。
 

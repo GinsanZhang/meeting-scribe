@@ -113,7 +113,7 @@
 
 ## 真实模型边界回归（不计入上述 81 项）
 
-`scripts/run-speech-benchmark.sh <fixture-v2.caf> --require-chinese` 在实际 Whisper base 上先因英文输出及模型控制标记返回失败（红）。核对当前 SDK 默认值后，生产适配器明确启用语言检测、跳过控制标记并使用转录任务；同音频再次执行输出中文且无控制标记（绿）。但人工内容核对仍有日期错误、错字和重复尾句，整体质量不通过；结果与限制见 [执行验证记录](validation-results.md)。不把有限格式回归当作完整识别验收。
+历史版本的 `scripts/run-speech-benchmark.sh <fixture-v2.caf> --require-chinese` 曾在本地 Whisper base 上执行红/绿对比；该入口现已禁用，因为当前产品不再包含本地模型路径。结果与限制见 [执行验证记录](validation-results.md)，不把历史格式回归当作当前识别验收。
 
 ## 识别上下文、原话修订与范围传递
 
@@ -481,7 +481,7 @@
 
 ## 声纹预期人数探针
 
-为验证已有“预期发言人数”设置是否有实际收益，`check-speakers.swift` 增加了 `MEETING_SCRIBE_EXPECTED_SPEAKERS` 隔离参数。中文合成夹具在 `2` 下会内分组从全为 `0` 改为 `0,1,0`，英文夹具通过有限检查；中文跨会议声纹相似度仍不足以安全推荐，因此没有放宽 `SpeakerDirectory` 的 0.97 单参考阈值。
+历史声纹探针曾使用 `MEETING_SCRIBE_EXPECTED_SPEAKERS` 验证预期人数；该本地脚本入口现已禁用。中文跨会议声纹相似度仍不足以安全推荐，因此没有放宽 `SpeakerDirectory` 的 0.97 单参考阈值。
 
 ## A17 快捷键可发现性
 

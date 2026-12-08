@@ -2,7 +2,7 @@
 
 Your personal digital secretary: responsible for recording meetings in real time and helping answer questions using the meeting context and your knowledge base. First, it privately advises you; in the next stage, it can directly participate in the meeting.
 
-Native macOS app for online calls and in-person meetings. On-device first, cloud optional.
+Native macOS app for online calls and in-person meetings. Transcription and assistant inference use online services; recordings and meeting archives are stored locally. An optional Tencent Cloud speaker-separation path is experimental and has not been validated against the real service.
 
 ## Product direction
 
@@ -19,7 +19,7 @@ Meeting Scribe is a personal digital secretary that supports you during that wor
 | Who speaks | You decide whether and how to use each suggestion | The secretary can speak in the meeting within the participation mode you choose |
 | Shared foundation | Live record, meeting context, knowledge-base retrieval, supporting sources | Builds on the same record, context, knowledge, and sources |
 
-Stage 1 is the current implementation scope: its core behavior and native interface are implemented, with real-device recording, model quality, latency, and full acceptance still tracked separately. Stage 2 adds actual participation; it is more than an improved private suggestion interface. Its meeting connection, voice output, and rules for when to speak will be designed separately.
+Stage 1 is the current implementation scope. Its native interface and core recording and assistant flows are under development; online speaker diarization, cross-meeting voiceprint recognition, real-device validation, model quality, latency, and full acceptance remain incomplete. Stage 2 adds actual participation; its meeting connection, voice output, and rules for when to speak will be designed separately.
 
 ### Stage 1 capabilities (target experience)
 
@@ -37,7 +37,7 @@ Example: someone asks why a delivery date changed. The secretary recognizes the 
 - The ongoing meeting supplies context, so users should not need to repeatedly paste or explain the discussion.
 - Distinguish what was said in the meeting, what comes from the knowledge base, and what is an inference. Do not invent decisions, owners, deadlines, or supporting facts.
 - Keep the record usable while answers are being generated; assistant requests must not interrupt audio capture or transcription.
-- Local processing is the default. Cloud assistance is an explicit choice, with visibility into which transcript excerpts and knowledge-base content are sent.
+- Audio segments are sent to the configured online transcription service. Assistant requests send relevant meeting excerpts and selected knowledge passages to the chosen online assistant provider. Credentials are stored in an application-managed JSON file in a user-only Application Support directory. Enter previously saved keys again in Settings when moving from an older build.
 
 ## Meeting scenarios
 
@@ -45,9 +45,9 @@ Example: someone asks why a delivery date changed. The secretary recognizes the 
 |---|---|---|
 | Audio | Mic + system audio, two channels | Single mic, room audio |
 | Who is speaking | Partly free: mic = you, system = others | Must come from voice analysis |
-| Current speaker labels | “You” for mic, “Other” for system audio | SpeakerKit labels inferred from audio |
+| Current speaker labels | “You” for mic, “Other” for system audio | Unknown speaker; assign identities manually per segment |
 
-Both scenarios feed the same personal assistant experience. In-person meetings need audio-based speaker diarization because participants share a microphone. Online channel labels distinguish you from remote audio, but do not yet distinguish individual remote participants.
+Both scenarios feed the same assistant experience. The default SiliconFlow path does not automatically distinguish in-person speakers or individual remote participants. A system-audio channel may contain several people. An experimental Tencent Cloud path produces provisional speaker labels and supports explicitly requested voiceprint enrollment and candidate matching. Both have only been tested using simulated services and require real-service validation.
 
 ## Architecture
 
@@ -58,25 +58,23 @@ Mic ─────────────┐
                  ├─► Capture (ScreenCaptureKit / AVAudioEngine)
 System audio ────┘
                         │
-                        ├─► Transcription: WhisperKit (Core ML, on-device)
-                        │   6 s windows with 1 s overlap, live transcript
+                        ├─► Transcription: SiliconFlow online speech API
+                        │   or experimental Tencent Cloud streaming ASR
                         │
-                        ├─► Diarization: SpeakerKit (in-person meetings)
-                        │   on the same chunks, aligned by time overlap
-                        │   Online: mic-vs-system channel labels
+                        ├─► Speaker identity: mic-vs-system channel labels
+                        │   and manual per-segment association
                         │
-                        └─► Summarization: local model (Ollama)
-                            or cloud (OpenRouter / SiliconFlow),
-                            key stored in macOS Keychain, never in repo
+                        └─► Assistant: OpenRouter / SiliconFlow,
+                            key stored in the app's local configuration
 ```
 
 - **App**: Swift / SwiftUI, native. No Electron.
 - **Capture**: ScreenCaptureKit for system audio (audio-only stream; still needs Screen Recording permission), AVAudioEngine for mic.
-- **Transcription**: WhisperKit, using on-device Whisper through Core ML. Audio is converted to 16 kHz mono before windowing.
-- **Diarization**: SpeakerKit on individual chunks, with speaker labels aligned to transcript segments by timestamp. Cross-chunk speaker consistency and streaming diarization need further work.
-- **Summaries**: local-first via Ollama; cloud via OpenRouter or SiliconFlow when the user wants a bigger model. API keys live in Keychain / Settings UI only.
+- **Transcription**: SiliconFlow SenseVoiceSmall by default, with TeleSpeechASR also selectable; experimental Tencent Cloud streaming is an alternative. Audio is converted to 16 kHz mono before it is sent to the selected service.
+- **Speaker identity**: manual association is available. Experimental Tencent Cloud separation and explicitly requested cross-meeting voiceprint candidates have simulated coverage only and require user confirmation.
+- **Assistant**: OpenRouter or SiliconFlow online models. Manage API keys in Settings.
 - **Storage**: meeting records, transcript revisions, audio tracks, assistant state, speaker links, remembered voice references, and imported knowledge are persisted locally. Audio cleanup is opt-in and scoped to archived recordings.
-- **Privacy today**: transcription and diarization run locally after model downloads. Choosing a cloud summarizer sends the transcript text to that provider. API keys are stored in macOS Keychain.
+- **Data sent to services**: transcription sends recorded audio to the selected provider, SiliconFlow by default or Tencent Cloud when explicitly selected. Retrying failed transcription sends audio to SiliconFlow. Assistant requests send relevant transcript and selected knowledge excerpts to the configured assistant provider. The app stores the recording and archive locally; online requests can incur provider charges.
 
 The Stage 1 assistant extends this pipeline:
 
@@ -113,13 +111,13 @@ These are two product stages, not released versions. Development is currently fo
 
 ## Status
 
-Stage 1 private-advisor implementation is active (2026-12-02): SwiftPM package, macOS 14+, Swift 6, with 168 core behavior tests passing and a freshly rebuilt, signed Release app. The current product records locally, transcribes, shows playable speech snippets, updates minutes autonomously, prepares private answers and suggestions, grounds them in selected knowledge, searches titles, transcript, notes, assistant suggestions, and manual Q&A, lets users review that assistant context after reopening a meeting, exports it with source citations, and preserves recoverable meeting history. Stage 2 direct meeting participation remains future work.
+Stage 1 implementation is active: SwiftPM package, macOS 14+, Swift 6. The app records locally, uses online transcription, shows playable speech snippets, prepares minutes and answers using online models, supports selected knowledge and citations, and preserves recoverable meeting history. Full Stage 1 acceptance is incomplete; Stage 2 direct participation remains future work.
 
 - **Capture**: mic via AVAudioEngine, system audio via ScreenCaptureKit (audio-only stream), both converted to 16 kHz mono
-- **Transcription**: WhisperKit (on-device Whisper, Core ML) on 6 s windows with 1 s overlap
-- **Diarization**: SpeakerKit (Pyannote backend) on the same chunks for in-person meetings, aligned onto the transcript by time overlap; online meetings use the mic-vs-system channel split
-- **Summary**: local Ollama, or OpenRouter / SiliconFlow via OpenAI-compatible chat completions; keys in the Keychain
-- **UI**: SwiftUI — meeting setup, live minutes, private question/suggestion feed, playable transcript rows with waveforms, speaker association and voiceprint management, knowledge scope, evidence review, revision-protected editing, archive/recovery, export, and settings (provider, models, keys, retention, expected speaker count)
+- **Transcription**: SiliconFlow online speech API with quiet-boundary chunking, or experimental Tencent Cloud streaming
+- **Speaker identity**: channel labels and manual association; Tencent Cloud separation is unverified against the real service, and cross-meeting voiceprint recognition remains unfinished
+- **Summary and Q&A**: OpenRouter / SiliconFlow via online chat completions
+- **UI**: SwiftUI — meeting setup, live minutes, question/suggestion feed, playable transcript rows, manual speaker association, knowledge scope, evidence review, editing, archive/recovery, export, and settings
 
 ### Build
 
@@ -127,9 +125,11 @@ Stage 1 private-advisor implementation is active (2026-12-02): SwiftPM package, 
 open Package.swift   # in Xcode 16+, macOS 14+
 ```
 
-Select the MeetingScribe scheme and run. First run downloads the Whisper model (~145 MB for base) and the SpeakerKit models from Hugging Face, then works offline. First run will also prompt for microphone and screen recording permission.
+Select the MeetingScribe scheme and run. Configure a SiliconFlow API key for transcription and an online assistant provider and model in Settings. The optional experimental Tencent Cloud transcription path requires its own credentials; retrying failed transcription still uses SiliconFlow. Recording requires microphone permission and, when system audio is enabled, screen recording permission. The active workflow requires network access and does not download local speech models.
 
-For command-line development, use `sh scripts/swift.sh build`. To create a signed local application bundle with the microphone usage description, run `sh scripts/build-app.sh`, then open `build/Meeting Scribe.app`. These scripts keep package and compiler caches in writable locations; `Package.resolved` records the dependency versions.
+For command-line development, use `sh scripts/swift.sh build`. To create a signed local application bundle with the microphone usage description, run `sh scripts/build-app.sh`, then open `build/Meeting Scribe.app`. These scripts keep package and compiler caches in writable locations; the current package has no third-party model/runtime dependency.
+
+To verify the production bundle remains online-only, run `sh scripts/check-release-online-only.sh`; it rebuilds the Release app, verifies its signature, and rejects local model endpoint markers.
 
 The app compiles on macOS with Swift 6.3.3 and has a signed Release build. Core behavior is covered by the current automated suite; real-device recording, permissions, model quality, latency, and full acceptance remain explicitly tracked validation work. See the [development status](docs/development-status.md), [requirements](docs/requirements.md), and [TDD boundaries](docs/testing-strategy.md).
 
@@ -137,7 +137,7 @@ The app compiles on macOS with Swift 6.3.3 and has a signed Release build. Core 
 
 The [product requirements](docs/requirements.md) define the Stage 1 scope, feature behavior, current implementation gaps, and open decisions. The [acceptance scenarios](docs/acceptance-scenarios.md) provide the checklist, while the [acceptance evidence matrix](docs/acceptance-evidence-matrix.md) records what is covered and what still requires real-device or model validation.
 
-Confirmed defaults: support both meeting modes; begin with local knowledge-file import while identifying the user's existing sources; record and transcribe locally with a choice of local or cloud assistance; provide moderately proactive suggestions; ship manual speaker association before cross-meeting recognition; retain recordings locally unless the user deletes them or enables a retention period. The requirements document records the remaining usage information and engineering details separately.
+Current direction: support both meeting modes; import local knowledge files; record locally and use online transcription and assistant models; provide moderately proactive suggestions; retain recordings locally unless the user deletes them or enables a retention period. Manual speaker association is available; cross-meeting recognition remains outstanding. The requirements document records the remaining usage information and engineering details separately.
 
 See the [design gallery](design/README.md) for the latest product concept, mascot motion keyframes, and six key interaction screens: meeting setup, voiceprint association, knowledge-base selection, source inspection, live minutes editing, and post-meeting archiving. The [interaction flow notes](design/interaction-flows.md) describe transitions and edge states. The images are static visual references; the corresponding Stage 1 flows are implemented in the native app, subject to the validation boundaries in [development status](docs/development-status.md).
 
