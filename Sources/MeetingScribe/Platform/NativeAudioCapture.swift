@@ -15,6 +15,7 @@ final class NativeAudioCapture: NSObject, AudioCapturing, SCStreamDelegate {
     private var generation: UUID?
     private var hasTap = false
     private let includeSystemAudio: Bool
+    private var useEchoCancellation = false
     private var microphoneChangeObserver: NSObjectProtocol?
     private var microphoneUID: String?
 
@@ -50,6 +51,7 @@ final class NativeAudioCapture: NSObject, AudioCapturing, SCStreamDelegate {
             }
             let sink = NativeAudioSink(continuation: continuation, events: eventContinuation)
             self.sink = sink
+            useEchoCancellation = mode == .online && includeSystemAudio
             try startMicrophone(sink)
             if let content { try await startSystem(content, sink: sink, generation: generation) }
             return output
@@ -103,13 +105,15 @@ final class NativeAudioCapture: NSObject, AudioCapturing, SCStreamDelegate {
         }
         // Cancel speaker playback leaking into the microphone while keeping
         // other applications' audio attenuation at the minimum supported level.
-        do {
-            try input.setVoiceProcessingEnabled(true)
-            input.voiceProcessingOtherAudioDuckingConfiguration =
-                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-                    enableAdvancedDucking: false, duckingLevel: .min)
-        } catch {
-            throw NativeCaptureFailure(message: "无法启用麦克风回声消除，请检查音频设备后重试。")
+        if useEchoCancellation {
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                input.voiceProcessingOtherAudioDuckingConfiguration =
+                    AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                        enableAdvancedDucking: false, duckingLevel: .min)
+            } catch {
+                throw NativeCaptureFailure(message: "无法启用麦克风回声消除，请检查音频设备后重试。")
+            }
         }
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw CaptureError.microphoneUnavailable }

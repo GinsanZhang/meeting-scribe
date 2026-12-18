@@ -2,6 +2,32 @@ import SwiftUI
 import UniformTypeIdentifiers
 import MeetingScribeCore
 
+@MainActor
+enum ArchiveExportHelper {
+    static func export(
+        record: MeetingRecord,
+        format: MeetingExportFormat,
+        session: MeetingSession,
+        onSuccess: @escaping () -> Void,
+        onFailure: @escaping (String) -> Void
+    ) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = format == .pdf ? [.pdf] : [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = record.title.replacingOccurrences(of: "/", with: "-") + (format == .pdf ? ".pdf" : ".md")
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task {
+                let succeeded = await session.exportMeeting(record.id, to: url, format: format)
+                if succeeded {
+                    onSuccess()
+                } else {
+                    onFailure(session.issue ?? "无法写入导出文件，请检查目标位置后重试。")
+                }
+            }
+        }
+    }
+}
+
 struct ArchiveActions: View {
     @ObservedObject var session: MeetingSession
     let record: MeetingRecord
@@ -41,20 +67,13 @@ struct ArchiveActions: View {
     }
 
     private func export(_ format: MeetingExportFormat) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = format == .pdf ? [.pdf] : [UTType(filenameExtension: "md") ?? .plainText]
-        panel.nameFieldStringValue = record.title.replacingOccurrences(of: "/", with: "-") + (format == .pdf ? ".pdf" : ".md")
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task {
-                let succeeded = await session.exportMeeting(record.id, to: url, format: format)
-                if succeeded {
-                    exported = true
-                } else {
-                    exportFailure = session.issue ?? "无法写入导出文件，请检查目标位置后重试。"
-                }
-            }
-        }
+        ArchiveExportHelper.export(
+            record: record,
+            format: format,
+            session: session,
+            onSuccess: { exported = true },
+            onFailure: { exportFailure = $0 }
+        )
     }
 }
 
@@ -63,9 +82,30 @@ struct MeetingTrashSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var deletingID: UUID?
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack { Text("会议回收站").font(.title2.bold()); Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.cancelAction) }
-            Text("恢复后，录音、转录、纪要和已保存的身份关联会回到会议记录。").font(.callout).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "trash")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(MeetingTheme.teal)
+                    .frame(width: 34, height: 34)
+                    .background(MeetingTheme.tealTint, in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("会议回收站").font(.system(size: 20, weight: .semibold))
+                    Text("恢复后，录音、转录、纪要和已保存的身份关联会回到会议记录。").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { dismiss() } label: {
+                    Text("完成")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(MeetingTheme.teal, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            }
+
             if let issue = session.issue, issue.hasPrefix("回收站有 ") {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")
@@ -74,27 +114,49 @@ struct MeetingTrashSheet: View {
                     Button("关闭提示") { session.dismissIssue() }.buttonStyle(.plain)
                 }
                 .font(.callout)
-                .foregroundStyle(.orange)
-                .padding(10)
-                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                .foregroundStyle(MeetingTheme.apricot)
+                .padding(11)
+                .background(MeetingTheme.apricotTint, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(MeetingTheme.apricot.opacity(0.22), lineWidth: 1))
             }
-            if session.trashedRecords.isEmpty { ContentUnavailableView("回收站是空的", systemImage: "trash") }
-            List(session.trashedRecords) { record in
-                HStack(spacing: 10) {
-                    Text(record.title)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("恢复") { Task { await session.restoreMeeting(record.id) } }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("恢复会议：\(record.title)")
-                    Button("彻底删除", role: .destructive) { deletingID = record.id }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("彻底删除会议：\(record.title)")
+
+            if session.trashedRecords.isEmpty {
+                ContentUnavailableView("回收站是空的", systemImage: "trash")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(session.trashedRecords) { record in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.title)
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(record.startedAt?.formatted(date: .abbreviated, time: .shortened) ?? "准备未完成")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Button("恢复") { Task { await session.restoreMeeting(record.id) } }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("恢复会议：\(record.title)")
+
+                                Button("彻底删除", role: .destructive) { deletingID = record.id }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("彻底删除会议：\(record.title)")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .background(MeetingTheme.cardBackground, in: RoundedRectangle(cornerRadius: 11))
+                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(MeetingTheme.cardBorder, lineWidth: 1))
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
             }
         }
-        .padding(24).frame(width: 680, height: 420)
+        .padding(24)
+        .frame(width: 680, height: 440)
+        .background(MeetingTheme.paper)
         .task { await session.loadDataManagement() }
         .confirmationDialog("彻底删除这场会议？", isPresented: Binding(
             get: { deletingID != nil },

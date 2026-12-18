@@ -1653,3 +1653,24 @@ private struct InsufficientKnowledgeAnswerModel: AssistantGenerating {
     #expect(note.ownerUtteranceID == nil)
     #expect(note.due == "周一（待核实）")
 }
+
+@Test func dismissingAProposedNoteUpdateKeepsTheUserRevisionAndClearsPendingMerge() async throws {
+    var meeting = MeetingRecord(title: "暂不合并更新", mode: .online)
+    let speech = Utterance(text: "周五验收", start: 0, end: 2, source: .system, speaker: .remote)
+    meeting.utterances = [speech]
+    let model = SequencedAssistantModel(outputs: [
+        AssistantOutput(notes: [NoteProposal(kind: .decision, text: "周五验收", utteranceIDs: [speech.id])]),
+        AssistantOutput(notes: [NoteProposal(kind: .decision, text: "改为周一验收", utteranceIDs: [speech.id])])
+    ])
+    let assistant = MeetingAssistant(model: model)
+    await assistant.observe(meeting)
+    let id = try #require(await assistant.snapshot().notes.first?.id)
+    try await assistant.editNote(id, text: "先完成性能验证再验收")
+    meeting.utterances.append(Utterance(text: "下周一验收", start: 3, end: 5, source: .system, speaker: .remote))
+    await assistant.observe(meeting)
+    #expect(await assistant.snapshot().notes.first?.proposedUpdate?.text == "改为周一验收")
+    try await assistant.dismissNoteUpdate(id)
+    let note = try #require(await assistant.snapshot().notes.first)
+    #expect(note.text == "先完成性能验证再验收")
+    #expect(note.proposedUpdate == nil)
+}

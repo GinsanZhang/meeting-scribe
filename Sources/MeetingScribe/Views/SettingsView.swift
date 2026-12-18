@@ -40,162 +40,59 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-        Form {
-            Section("辅助模型") {
-                Picker("服务商", selection: $providerRaw) {
-                    ForEach(SummaryProvider.allCases) { provider in
-                        Text(provider.displayName).tag(provider.rawValue)
-                    }
+            HStack(spacing: 12) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(MeetingTheme.teal)
+                    .frame(width: 36, height: 36)
+                    .background(MeetingTheme.tealTint, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("设置").font(.system(size: 20, weight: .semibold))
+                    Text("配置在线服务、本地录音保留与声纹参考。").font(.caption).foregroundStyle(.secondary)
                 }
-                if providerRaw == SummaryProvider.openRouter.rawValue {
-                    TextField("OpenRouter 模型", text: $openRouterModel)
-                    apiKeyRow(
-                        label: "OpenRouter API Key",
-                        input: $openRouterKeyInput,
-                        saved: $openRouterKeySaved,
-                        account: SummaryProvider.openRouter.rawValue
-                    )
-                } else {
-                    TextField("硅基流动模型", text: $siliconFlowModel)
-                    apiKeyRow(
-                        label: "硅基流动 API Key",
-                        input: $siliconFlowKeyInput,
-                        saved: $siliconFlowKeySaved,
-                        account: SummaryProvider.siliconFlow.rawValue
-                    )
+                Spacer()
+                Button { dismiss() } label: {
+                    Text("完成")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(MeetingTheme.teal, in: RoundedRectangle(cornerRadius: 9))
                 }
-                HStack {
-                    Button(testingAssistant ? "正在测试…" : "测试辅助模型") { testAssistantConnection() }
-                        .disabled(testingAssistant || checkingKeys || !busyAccounts.isEmpty || !canTryAssistantConnection)
-                    if testingAssistant { ProgressView().controlSize(.small) }
-                    if let assistantTestResult { Text(assistantTestResult).font(.caption).foregroundStyle(.secondary) }
-                }
-                Text("测试仅发送一条示例问题，不使用会议内容或录音；可能产生少量服务费用。")
-                    .font(.caption).foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
             }
-            Section("设置生效范围") {
-                Text("辅助模型用于后续新请求；转录引擎和音源在下场会议生效。原始录音保存在本机，转录时会发送音频片段。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("云端辅助会发送相关会议文字、已有纪要与已选资料片段给所选服务商，不发送原始录音。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
 
-            Section("转录") {
-                Picker("转录服务", selection: $transcriptionProviderRaw) {
-                    Text(TranscriptionProvider.online.displayName).tag(TranscriptionProvider.online.rawValue)
-                    Text(TranscriptionProvider.tencent.displayName).tag(TranscriptionProvider.tencent.rawValue)
-                }
-                if transcriptionProviderRaw == TranscriptionProvider.tencent.rawValue {
-                    apiKeyRow(label: "腾讯云 AppID", input: $tencentAppIDInput, saved: $tencentAppIDSaved, account: SettingsKey.tencentAppID)
-                    apiKeyRow(label: "腾讯云 SecretId", input: $tencentSecretIDInput, saved: $tencentSecretIDSaved, account: SettingsKey.tencentSecretID)
-                    apiKeyRow(label: "腾讯云 SecretKey", input: $tencentSecretKeyInput, saved: $tencentSecretKeySaved, account: SettingsKey.tencentSecretKey)
-                    Text("实验性功能：会议音频会发送至腾讯云进行实时转录和说话人分离，可能产生费用。说话人标签和跨会议声纹候选都需要人工核对；该功能尚未完成真实服务验收。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("补转录仍使用硅基流动，需另行配置其密钥。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    apiKeyRow(label: "硅基流动 API Key（补转录）", input: $siliconFlowKeyInput, saved: $siliconFlowKeySaved, account: SummaryProvider.siliconFlow.rawValue)
-                } else {
-                Picker("在线转录模型", selection: $onlineTranscriptionModel) {
-                    Text("Qwen3-ASR-1.7B").tag(SiliconFlowSpeechRecognizer.modelID)
-                    Text("SenseVoiceSmall").tag("FunAudioLLM/SenseVoiceSmall")
-                    Text("TeleSpeechASR").tag("TeleAI/TeleSpeechASR")
-                }
-                    apiKeyRow(
-                        label: "硅基流动 API Key（在线转录）",
-                        input: $siliconFlowKeyInput,
-                        saved: $siliconFlowKeySaved,
-                        account: SummaryProvider.siliconFlow.rawValue
-                    )
-                    Text("在线识别按音频片段发送到硅基流动；原始会议录音仍保存在本机，识别会有几秒延迟并产生服务费用。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                HStack {
-                    Button(testingTranscription ? "正在测试…" : "测试在线转录") { testTranscriptionConnection() }
-                        .disabled(testingTranscription || checkingKeys || !busyAccounts.isEmpty || !(siliconFlowKeySaved || unknownAccounts.contains(SummaryProvider.siliconFlow.rawValue)))
-                    if testingTranscription { ProgressView().controlSize(.small) }
-                    if let transcriptionTestResult { Text(transcriptionTestResult).font(.caption).foregroundStyle(.secondary) }
-                }
-                Text("测试向硅基流动发送一秒合成音，不使用麦克风或会议录音；可能产生少量服务费用。")
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("本地录音保留") {
-                Picker("自动清理", selection: Binding(get: { retentionDays }, set: { value in
-                    Task { await session.setRetention(value == 0 ? .keepForever : .days(value)) }
-                })) {
-                    Text("关闭 · 始终保留（默认）").tag(0)
-                    Text("归档后保留 7 天").tag(7)
-                    Text("归档后保留 30 天").tag(30)
-                    Text("归档后保留 90 天").tag(90)
-                }
-                Text("打开应用或修改规则时检查，仅清理已到期的已归档录音及回听缓存；不会清理进行中的会议、纪要或知识资料。开启后，到期录音将不可恢复。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("界面动效") {
-                Label(
-                    reduceMotion ? "已减少动态效果" : "使用完整动态效果",
-                    systemImage: reduceMotion ? "circle.lefthalf.filled" : "sparkles"
-                )
-                .accessibilityValue(reduceMotion ? "遵循系统设置，已减少动态效果" : "遵循系统设置，使用完整动态效果")
-                Text("小秘书、波形进度和转录自动跟随会遵循 macOS 的“减少动态效果”设置。关闭动画后，状态仍会通过文字和按钮反馈。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("键盘快捷键") {
-                VStack(alignment: .leading, spacing: 7) {
-                    shortcutRow("⌘N", "新建会议")
-                    shortcutRow("⌘R", "开始会议")
-                    shortcutRow("⌘S", "停止录制 / 保存归档")
-                    shortcutRow("⌘1", "当前会议")
-                    shortcutRow("⌘2", "会议记录")
-                    shortcutRow("⌘3", "知识库")
-                    shortcutRow("⌘,", "打开设置")
-                }
-                Text("这些快捷键不依赖完整 Tab 焦点；打开 macOS“全键盘访问”后，还可以用 Tab 访问更多控件。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("记住的声纹") {
-                if session.rememberedVoices.isEmpty && session.remoteVoices.isEmpty { Text("尚未保存声纹。").font(.caption).foregroundStyle(.secondary) }
-                ForEach(session.remoteVoices) { voice in
-                    HStack {
-                        Text(session.speakerContacts.first(where: { $0.id == voice.contactID })?.name ?? "联系人")
-                        Text("腾讯云 · 账号 \(voice.providerAccount)").font(.caption).foregroundStyle(.secondary)
-                        if voice.deletionPending == true {
-                            Text("删除状态待确认").font(.caption).foregroundStyle(.orange)
-                            Text("ID: \(voice.remoteID)").font(.caption).textSelection(.enabled)
-                            Button("云端已删除，清除本机记录") { clearingRemoteVoice = voice.id }.disabled(isDeletingRemoteVoice)
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !notice.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle").foregroundStyle(MeetingTheme.teal)
+                            Text(notice).font(.caption)
+                            Spacer()
+                            Button { notice = "" } label: { Image(systemName: "xmark").font(.caption2) }.buttonStyle(.plain)
                         }
-                        Spacer()
-                        Button(voice.deletionPending == true ? "重试删除" : "删除云端声纹") { deletingRemoteVoice = voice.id }.disabled(isDeletingRemoteVoice)
+                        .padding(11)
+                        .background(MeetingTheme.tealTint, in: RoundedRectangle(cornerRadius: 10))
                     }
-                }
-                ForEach(session.rememberedVoices) { voice in
-                    HStack {
-                        Text(session.speakerContacts.first(where: { $0.id == voice.contactID })?.name ?? "联系人")
-                        Spacer()
-                        Button("删除参考") { Task { await session.forgetVoice(voice.id) } }
-                    }
-                }
-                Text("云端候选需主动查找并人工确认；历史本地声纹不会用于自动识别。删除参考不改变历史会议中已确认的身份。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
 
-            Section("线下会议") {
-                Text(transcriptionProviderRaw == TranscriptionProvider.tencent.rawValue ? "腾讯云说话人标签为候选结果，请核对后关联身份。" : "当前使用硅基流动转录，暂不自动区分线下说话人。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            if !notice.isEmpty {
-                Text(notice)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    assistantSection
+                    scopeNoticeSection
+                    transcriptionSection
+                    retentionSection
+                    motionAndShortcutsSection
+                    voicesSection
+                    offlineNoticeSection
+                }
+                .padding(24)
             }
         }
-        .formStyle(.grouped)
-        HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.defaultAction) }.padding(16)
-        }
-        .frame(width: 560, height: 640)
+        .frame(width: 640, height: 680)
+        .background(MeetingTheme.paper)
         .onChange(of: providerRaw) { _, _ in resetAssistantTest() }
         .onChange(of: openRouterModel) { _, _ in resetAssistantTest() }
         .onChange(of: siliconFlowModel) { _, _ in resetAssistantTest() }
@@ -261,6 +158,252 @@ struct SettingsView: View {
                 }
             }
             Button("取消", role: .cancel) { clearingRemoteVoice = nil }
+        }
+    }
+
+    private var assistantSection: some View {
+        settingsCard(title: "辅助模型", icon: "sparkle") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("服务商").font(.system(size: 13.5, weight: .medium)).frame(width: 96, alignment: .leading)
+                    Picker("服务商", selection: $providerRaw) {
+                        ForEach(SummaryProvider.allCases) { provider in
+                            Text(provider.displayName).tag(provider.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                }
+
+                if providerRaw == SummaryProvider.openRouter.rawValue {
+                    HStack {
+                        Text("OpenRouter 模型").font(.system(size: 13.5, weight: .medium)).frame(width: 112, alignment: .leading)
+                        TextField("OpenRouter 模型", text: $openRouterModel)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    apiKeyRow(
+                        label: "OpenRouter API Key",
+                        input: $openRouterKeyInput,
+                        saved: $openRouterKeySaved,
+                        account: SummaryProvider.openRouter.rawValue
+                    )
+                } else {
+                    HStack {
+                        Text("硅基流动模型").font(.system(size: 13.5, weight: .medium)).frame(width: 112, alignment: .leading)
+                        TextField("硅基流动模型", text: $siliconFlowModel)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    apiKeyRow(
+                        label: "硅基流动 API Key",
+                        input: $siliconFlowKeyInput,
+                        saved: $siliconFlowKeySaved,
+                        account: SummaryProvider.siliconFlow.rawValue
+                    )
+                }
+
+                HStack(spacing: 10) {
+                    Button(testingAssistant ? "正在测试…" : "测试辅助模型") { testAssistantConnection() }
+                        .buttonStyle(.bordered)
+                        .disabled(testingAssistant || checkingKeys || !busyAccounts.isEmpty || !canTryAssistantConnection)
+                    if testingAssistant { ProgressView().controlSize(.small) }
+                    if let assistantTestResult { Text(assistantTestResult).font(.caption).foregroundStyle(.secondary) }
+                    Spacer()
+                }
+                Text("测试仅发送一条示例问题，不使用会议内容或录音；可能产生少量服务费用。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var scopeNoticeSection: some View {
+        settingsCard(title: "设置生效范围", icon: "info.circle") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("辅助模型用于后续新请求；转录引擎和音源在下场会议生效。原始录音保存在本机，转录时会发送音频片段。")
+                Text("云端辅助会发送相关会议文字、已有纪要与已选资料片段给所选服务商，不发送原始录音。")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineSpacing(3)
+        }
+    }
+
+    private var transcriptionSection: some View {
+        settingsCard(title: "在线转录", icon: "waveform") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("转录服务").font(.system(size: 13.5, weight: .medium)).frame(width: 96, alignment: .leading)
+                    Picker("转录服务", selection: $transcriptionProviderRaw) {
+                        Text(TranscriptionProvider.online.displayName).tag(TranscriptionProvider.online.rawValue)
+                        Text(TranscriptionProvider.tencent.displayName).tag(TranscriptionProvider.tencent.rawValue)
+                    }
+                    .labelsHidden()
+                }
+
+                if transcriptionProviderRaw == TranscriptionProvider.tencent.rawValue {
+                    apiKeyRow(label: "腾讯云 AppID", input: $tencentAppIDInput, saved: $tencentAppIDSaved, account: SettingsKey.tencentAppID)
+                    apiKeyRow(label: "腾讯云 SecretId", input: $tencentSecretIDInput, saved: $tencentSecretIDSaved, account: SettingsKey.tencentSecretID)
+                    apiKeyRow(label: "腾讯云 SecretKey", input: $tencentSecretKeyInput, saved: $tencentSecretKeySaved, account: SettingsKey.tencentSecretKey)
+                    Text("实验性功能：会议音频会发送至腾讯云进行实时转录和说话人分离，可能产生费用。说话人标签和跨会议声纹候选都需要人工核对；该功能尚未完成真实服务验收。")
+                        .font(.caption)
+                        .foregroundStyle(MeetingTheme.apricot)
+                    Text("补转录仍使用硅基流动，需另行配置其密钥。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    apiKeyRow(label: "硅基流动 API Key（补转录）", input: $siliconFlowKeyInput, saved: $siliconFlowKeySaved, account: SummaryProvider.siliconFlow.rawValue)
+                } else {
+                    HStack {
+                        Text("转录模型").font(.system(size: 13.5, weight: .medium)).frame(width: 96, alignment: .leading)
+                        Picker("在线转录模型", selection: $onlineTranscriptionModel) {
+                            Text("Qwen3-ASR-1.7B").tag(SiliconFlowSpeechRecognizer.modelID)
+                            Text("SenseVoiceSmall").tag("FunAudioLLM/SenseVoiceSmall")
+                            Text("TeleSpeechASR").tag("TeleAI/TeleSpeechASR")
+                        }
+                        .labelsHidden()
+                    }
+                    apiKeyRow(
+                        label: "硅基流动 API Key（在线转录）",
+                        input: $siliconFlowKeyInput,
+                        saved: $siliconFlowKeySaved,
+                        account: SummaryProvider.siliconFlow.rawValue
+                    )
+                    Text("在线识别按音频片段发送到硅基流动；原始会议录音仍保存在本机，识别会有几秒延迟并产生服务费用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button(testingTranscription ? "正在测试…" : "测试在线转录") { testTranscriptionConnection() }
+                            .buttonStyle(.bordered)
+                            .disabled(testingTranscription || checkingKeys || !busyAccounts.isEmpty || !(siliconFlowKeySaved || unknownAccounts.contains(SummaryProvider.siliconFlow.rawValue)))
+                        if testingTranscription { ProgressView().controlSize(.small) }
+                        if let transcriptionTestResult { Text(transcriptionTestResult).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                    }
+                    Text("测试向硅基流动发送一秒合成音，不使用麦克风或会议录音；可能产生少量服务费用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var retentionSection: some View {
+        settingsCard(title: "本地录音保留", icon: "internaldrive") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("自动清理").font(.system(size: 13.5, weight: .medium)).frame(width: 96, alignment: .leading)
+                    Picker("自动清理", selection: Binding(get: { retentionDays }, set: { value in
+                        Task { await session.setRetention(value == 0 ? .keepForever : .days(value)) }
+                    })) {
+                        Text("关闭 · 始终保留（默认）").tag(0)
+                        Text("归档后保留 7 天").tag(7)
+                        Text("归档后保留 30 天").tag(30)
+                        Text("归档后保留 90 天").tag(90)
+                    }
+                    .labelsHidden()
+                }
+                Text("打开应用或修改规则时检查，仅清理已到期的已归档录音及回听缓存；不会清理进行中的会议、纪要或知识资料。开启后，到期录音将不可恢复。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var motionAndShortcutsSection: some View {
+        settingsCard(title: "动效与键盘快捷键", icon: "keyboard") {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(
+                    reduceMotion ? "已减少动态效果" : "使用完整动态效果",
+                    systemImage: reduceMotion ? "circle.lefthalf.filled" : "sparkles"
+                )
+                .font(.system(size: 13.5, weight: .medium))
+                .accessibilityValue(reduceMotion ? "遵循系统设置，已减少动态效果" : "遵循系统设置，使用完整动态效果")
+
+                Text("小秘书、波形进度和转录自动跟随会遵循 macOS 的“减少动态效果”设置。关闭动画后，状态仍会通过文字和按钮反馈。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Divider()
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+                    shortcutRow("⌘N", "新建会议")
+                    shortcutRow("⌘R", "开始会议")
+                    shortcutRow("⌘S", "停止录制 / 保存归档")
+                    shortcutRow("⌘1", "当前会议")
+                    shortcutRow("⌘2", "会议记录")
+                    shortcutRow("⌘3", "知识库")
+                    shortcutRow("⌘,", "打开设置")
+                }
+
+                Text("这些快捷键不依赖完整 Tab 焦点；打开 macOS“全键盘访问”后，还可以用 Tab 访问更多控件。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var voicesSection: some View {
+        settingsCard(title: "记住的声纹", icon: "person.wave.2") {
+            VStack(alignment: .leading, spacing: 10) {
+                if session.rememberedVoices.isEmpty && session.remoteVoices.isEmpty {
+                    Text("尚未保存声纹。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(session.remoteVoices) { voice in
+                    HStack {
+                        Text(session.speakerContacts.first(where: { $0.id == voice.contactID })?.name ?? "联系人")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text("腾讯云 · 账号 \(voice.providerAccount)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if voice.deletionPending == true {
+                            Text("删除状态待确认").font(.caption).foregroundStyle(MeetingTheme.apricot)
+                            Text("ID: \(voice.remoteID)").font(.caption).textSelection(.enabled)
+                            Button("云端已删除，清除本机记录") { clearingRemoteVoice = voice.id }
+                                .disabled(isDeletingRemoteVoice)
+                        }
+                        Spacer()
+                        Button(voice.deletionPending == true ? "重试删除" : "删除云端声纹") { deletingRemoteVoice = voice.id }
+                            .disabled(isDeletingRemoteVoice)
+                    }
+                }
+                ForEach(session.rememberedVoices) { voice in
+                    HStack {
+                        Text(session.speakerContacts.first(where: { $0.id == voice.contactID })?.name ?? "联系人")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Spacer()
+                        Button("删除参考") { Task { await session.forgetVoice(voice.id) } }
+                    }
+                }
+                Text("云端候选需主动查找并人工确认；历史本地声纹不会用于自动识别。删除参考不改变历史会议中已确认的身份。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var offlineNoticeSection: some View {
+        settingsCard(title: "线下会议说明", icon: "person.2") {
+            Text(transcriptionProviderRaw == TranscriptionProvider.tencent.rawValue
+                 ? "腾讯云说话人标签为候选结果，请核对后关联身份。"
+                 : "当前使用硅基流动转录，暂不自动区分线下说话人。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func settingsCard<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(MeetingTheme.teal)
+            VStack(alignment: .leading, spacing: 10) {
+                content()
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MeetingTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(MeetingTheme.cardBorder, lineWidth: 1))
         }
     }
 
@@ -348,11 +491,13 @@ struct SettingsView: View {
     }
 
     private func shortcutRow(_ shortcut: String, _ action: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text(shortcut)
                 .font(.system(.caption, design: .monospaced).weight(.semibold))
-                .frame(width: 42, alignment: .leading)
-                .foregroundStyle(.teal)
+                .foregroundStyle(MeetingTheme.teal)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(MeetingTheme.tealTint, in: RoundedRectangle(cornerRadius: 6))
             Text(action).font(.callout)
             Spacer()
         }
@@ -373,20 +518,27 @@ struct SettingsView: View {
         saved: Binding<Bool>,
         account: String
     ) -> some View {
-        HStack {
+        HStack(spacing: 8) {
             SecureField(label, text: input)
+                .textFieldStyle(.roundedBorder)
             if checkingKeys || busyAccounts.contains(account) { ProgressView().controlSize(.small) }
             if unknownAccounts.contains(account) && !checkingKeys {
-                Text("状态未知").font(.caption).foregroundStyle(.orange)
+                Text("状态未知").font(.caption).foregroundStyle(MeetingTheme.apricot)
                 Button("重查") { Task { await refreshKeyStatuses() } }.disabled(!busyAccounts.isEmpty)
             }
             if saved.wrappedValue {
                 Text("已保存")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(MeetingTheme.teal)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(MeetingTheme.tealTint, in: Capsule())
                 Button("删除") {
                     deletingAccount = account
-                }.disabled(busyAccounts.contains(account) || checkingKeys)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(busyAccounts.contains(account) || checkingKeys)
             }
             Button(saved.wrappedValue ? "更新" : "保存") {
                 let secret = input.wrappedValue
@@ -404,7 +556,10 @@ struct SettingsView: View {
                         notice = "\(label) 已保存到应用本地配置。"
                     } else { notice = "保存失败，请检查应用配置目录的写入权限后重试。" }
                 }
-            }.disabled(input.wrappedValue.isEmpty || busyAccounts.contains(account) || checkingKeys)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(input.wrappedValue.isEmpty || busyAccounts.contains(account) || checkingKeys)
         }
     }
 }

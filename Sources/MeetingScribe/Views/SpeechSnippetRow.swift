@@ -7,8 +7,10 @@ struct SpeechSnippetRow: View {
     let meetingID: UUID
     var assistantState: AssistantState?
     var allowsAssociation = true
+    var isHighlighted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var linking = false
+    @EnvironmentObject private var drawer: WorkspaceDrawerController
+    @State private var speakerHovered = false
     private var clipKey: SpeechClipKey { SpeechClipKey(utterance, in: meetingID) }
 
     private var selected: Bool {
@@ -16,98 +18,79 @@ struct SpeechSnippetRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 9) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 Text(formatTime(utterance.start))
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 44, alignment: .leading)
-                Button { linking = true } label: { Text(utterance.speaker.name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .foregroundStyle(speakerColor)
-                    .background(speakerColor.opacity(0.1), in: Capsule()) }
-                    .buttonStyle(.plain).disabled(!allowsAssociation).accessibilityLabel("关联说话人：\(utterance.speaker.name)")
+                    .frame(width: 40, alignment: .leading)
+                Button {
+                    drawer.openSpeakerLink(utterance: utterance, meetingID: meetingID)
+                } label: {
+                    HStack(spacing: 7) {
+                        SpeakerAvatarBadge(speaker: utterance.speaker, size: 22)
+                        Text(utterance.speaker.name)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(speakerHovered && allowsAssociation ? Color.black.opacity(0.05) : .clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { speakerHovered = $0 }
+                .disabled(!allowsAssociation)
+                .accessibilityLabel("关联说话人：\(utterance.speaker.name)")
                 Spacer(minLength: 8)
-                player
+                WaveformPillPlayer(session: session, utterance: utterance, meetingID: meetingID)
             }
+
             Text(utterance.text)
                 .font(.system(size: 14))
-                .lineSpacing(5)
+                .lineSpacing(4)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 48)
+
             if isRecognizedQuestion {
-                Label("已识别问题", systemImage: "questionmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.teal)
-                    .padding(.horizontal, 8)
+                Label("已识别问题", systemImage: "questionmark.circle")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(MeetingTheme.teal)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Color.teal.opacity(0.10), in: Capsule())
+                    .background(MeetingTheme.tealTint, in: Capsule())
+                    .overlay(Capsule().stroke(MeetingTheme.teal.opacity(0.18), lineWidth: 0.75))
+                    .padding(.leading, 48)
+                    .padding(.top, 2)
                     .accessibilityLabel("已识别问题：\(utterance.text)")
             }
         }
-        .padding(12)
-        .background(selected ? Color.teal.opacity(0.09) : Color.white.opacity(0.46), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .stroke(selected ? Color.teal.opacity(0.18) : Color.black.opacity(0.035), lineWidth: 1)
+                .stroke(rowBorder, lineWidth: isHighlighted ? 1.5 : 1)
         }
         .task(id: clipKey) { await session.loadWaveform(utterance, in: meetingID) }
-        .sheet(isPresented: $linking) { SpeakerLinkSheet(session: session, utterance: utterance, meetingID: meetingID) }
         .contextMenu {
             if allowsAssociation {
-                Button("关联说话人") { linking = true }
+                Button("关联说话人") { drawer.openSpeakerLink(utterance: utterance, meetingID: meetingID) }
                 if session.record?.id == meetingID { Button("围绕这段提问") { session.questionUtteranceID = utterance.id } }
             }
         }
     }
 
-    private var player: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 0.1, paused: !selected || !session.isPlaying)) { _ in
-            let duration = max(0.01, utterance.end - utterance.start)
-            let progress = selected ? min(1, session.playbackTime / duration) : 0
-            HStack(spacing: 7) {
-                Button { session.togglePlayback(utterance, in: meetingID) } label: {
-                    Image(systemName: selected && session.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 20))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(selected && session.isPlaying ? "暂停这段语音" : "播放这段语音")
-                .disabled(session.isAudioUnavailable(clipKey))
-                if session.isAudioUnavailable(clipKey) {
-                    Text("音频不可用").font(.caption)
-                    if !session.removedAudioMeetings.contains(meetingID) {
-                        Button("重试读取") { Task { await session.retryAudio(utterance, in: meetingID) } }.font(.caption)
-                    }
-                } else if let peaks = session.waveforms[clipKey] {
-                    HStack(alignment: .center, spacing: 2) {
-                        ForEach(peaks.indices, id: \.self) { index in
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(Double(index) / Double(peaks.count) < progress ? Color.teal : Color.gray.opacity(0.45))
-                                .frame(width: 2, height: CGFloat(max(0.08, min(1, peaks[index]))) * 22)
-                        }
-                    }
-                    .frame(height: 24)
-                    .accessibilityHidden(true)
-                } else {
-                    ProgressView().controlSize(.mini)
-                }
-                Text(selected ? String(format: "%.1f / %.1fs", session.playbackTime, duration) : String(format: "%.1fs", duration))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.gray.opacity(0.07), in: Capsule())
-        }
+    private var rowBackground: Color {
+        if selected { return MeetingTheme.tealTint.opacity(0.85) }
+        if isHighlighted { return MeetingTheme.apricotTint.opacity(0.75) }
+        return Color.white.opacity(0.62)
     }
 
-    private var speakerColor: Color {
-        switch utterance.speaker.id {
-        case "you": .teal
-        case "remote": .blue
-        case "unknown": .secondary
-        default: [.teal, .blue, .orange, .purple, .pink][utterance.speaker.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 5]
-        }
+    private var rowBorder: Color {
+        if selected { return MeetingTheme.teal.opacity(0.28) }
+        if isHighlighted { return MeetingTheme.apricot.opacity(0.45) }
+        return MeetingTheme.cardBorder
     }
 
     private var isRecognizedQuestion: Bool {
@@ -127,6 +110,7 @@ struct TranscriptPane: View {
     let record: MeetingRecord
     var autoFollow = true
     var assistantState: AssistantState?
+    var highlightedUtteranceID: UUID? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followingLatest = true
 
@@ -134,24 +118,45 @@ struct TranscriptPane: View {
         GeometryReader { viewport in
             ScrollViewReader { scroll in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(record.utterances) { utterance in
-                            SpeechSnippetRow(session: session, utterance: utterance, meetingID: record.id, assistantState: assistantState)
-                            Divider().padding(.horizontal, 12)
+                            SpeechSnippetRow(
+                                session: session,
+                                utterance: utterance,
+                                meetingID: record.id,
+                                assistantState: assistantState,
+                                isHighlighted: highlightedUtteranceID == utterance.id
+                            )
+                            .id(utterance.id)
                         }
                         if session.record?.id == record.id {
                             ForEach(session.streamingDrafts) { draft in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Text(formatTime(draft.start)).font(.caption.monospacedDigit())
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Text(formatTime(draft.start))
+                                            .font(.system(size: 12).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 40, alignment: .leading)
                                         Text(draft.source == .microphone ? "麦克风" : "系统音频")
-                                        Text("识别中 · 完成后可回听").foregroundStyle(.secondary)
-                                    }.font(.caption)
-                                    Text(draft.text).font(.system(size: 14)).foregroundStyle(.secondary)
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(MeetingTheme.tealTint, in: Capsule())
+                                            .foregroundStyle(MeetingTheme.teal)
+                                        Text("识别中 · 完成后可回听")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Text(draft.text)
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.leading, 48)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12)
-                                Divider().padding(.horizontal, 12)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(Color.white.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(MeetingTheme.cardBorder, lineWidth: 1))
                             }
                         }
                         Color.clear.frame(height: 1).id("latest").background {
@@ -169,6 +174,11 @@ struct TranscriptPane: View {
                 }
                 .onChange(of: session.streamingDrafts) { _, _ in
                     if autoFollow && followingLatest { scroll.scrollTo("latest", anchor: .bottom) }
+                }
+                .onChange(of: highlightedUtteranceID) { _, id in
+                    guard let id else { return }
+                    if reduceMotion { scroll.scrollTo(id, anchor: .center) }
+                    else { withAnimation { scroll.scrollTo(id, anchor: .center) } }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if autoFollow && !followingLatest {

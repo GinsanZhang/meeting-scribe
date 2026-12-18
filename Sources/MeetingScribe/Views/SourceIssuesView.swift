@@ -24,7 +24,11 @@ struct SourceIssuesView: View {
                         }
                     }
                 }
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MeetingTheme.apricotTint, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MeetingTheme.apricot.opacity(0.20), lineWidth: 1))
         }
         if let issues = record.processingIssues, !issues.isEmpty {
             DisclosureGroup("有 \(issues.count) 段处理未完成 · 查看并回听") {
@@ -32,7 +36,8 @@ struct SourceIssuesView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(issues) { issue in
                             Text(issue.kind == .transcription ? "转录未完成" : "说话人识别未完成")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(MeetingTheme.apricot)
                             SpeechSnippetRow(session: session,
                                 utterance: Utterance(id: issue.id, text: issue.message, start: issue.start, end: issue.end,
                                                      source: issue.source, speaker: issue.source == .microphone ? .you : .remote),
@@ -43,6 +48,7 @@ struct SourceIssuesView: View {
                                 }
                                 .disabled(session.retryingTranscriptionIDs.contains(issue.id))
                                 .font(.caption)
+                                .buttonStyle(.bordered)
                             }
                         }
                     }
@@ -53,7 +59,10 @@ struct SourceIssuesView: View {
                     Text("重新转录会将该片段音频发送至硅基流动，并可能产生服务费用。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            }.padding(12).background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .padding(12)
+            .background(MeetingTheme.apricotTint, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MeetingTheme.apricot.opacity(0.20), lineWidth: 1))
         }
     }
 }

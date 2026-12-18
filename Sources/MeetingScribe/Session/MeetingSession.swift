@@ -475,14 +475,24 @@ final class MeetingSession: ObservableObject {
     }
 
     func archiveMeeting(_ id: UUID) async {
+        let project: UUID?
+        if id == record?.id {
+            project = selectedProjectID
+        } else if openedRecord?.id == id {
+            project = openedRecord?.projectID
+        } else {
+            project = (try? await archive?.load(id))?.projectID
+        }
+        await archiveMeeting(id, projectID: project)
+    }
+
+    func archiveMeeting(_ id: UUID, projectID: UUID?) async {
         pendingUserWrites += 1
         defer { pendingUserWrites -= 1 }
         guard let archive else { return }
         guard id != record?.id || !hasUnsavedChanges else { issue = "请先保存尚未写入的内容，再完成归档。"; return }
         do {
-            let existing = try await archive.load(id)
-            let project = id == record?.id ? selectedProjectID : existing.projectID
-            let saved = try await archive.finalize(id, projectID: project)
+            let saved = try await archive.finalize(id, projectID: projectID)
             let resolved = await speakerDirectory?.resolve(saved) ?? saved
             if record?.id == id { apply(resolved) }
             if openedRecord?.id == id { openedRecord = resolved }
@@ -842,6 +852,18 @@ final class MeetingSession: ObservableObject {
             guard let meeting = try await archive?.load(meetingID) else { return false }
             let assistant = try await assistant(for: meeting)
             try await assistant.acceptNoteUpdate(id)
+            try await publishAssistant(assistant, for: meetingID)
+            return true
+        } catch { issue = error.localizedDescription; return false }
+    }
+
+    func rejectNoteUpdate(_ id: UUID, meetingID: UUID) async -> Bool {
+        pendingUserWrites += 1
+        defer { pendingUserWrites -= 1 }
+        do {
+            guard let meeting = try await archive?.load(meetingID) else { return false }
+            let assistant = try await assistant(for: meeting)
+            try await assistant.dismissNoteUpdate(id)
             try await publishAssistant(assistant, for: meetingID)
             return true
         } catch { issue = error.localizedDescription; return false }

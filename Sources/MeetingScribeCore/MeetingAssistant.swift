@@ -589,6 +589,13 @@ public actor MeetingAssistant {
         state.revision += 1
     }
 
+    public func dismissNoteUpdate(_ id: UUID) throws {
+        guard let index = state.notes.firstIndex(where: { $0.id == id }),
+              state.notes[index].proposedUpdate != nil else { throw WorkspaceError.invalidTransition }
+        state.notes[index].proposedUpdate = nil
+        state.revision += 1
+    }
+
     public func observe(_ meeting: MeetingRecord, forceRefresh: Bool = false) async {
         sourceRevision += 1
         latestSpeech = Dictionary(meeting.utterances.map { ($0.id, $0.text) }, uniquingKeysWith: { _, newer in newer })
