@@ -16,6 +16,12 @@ public struct MeetingExporter: Sendable {
 
     private func markdown(record: MeetingRecord, assistant: AssistantState) -> String {
         var lines = ["# \(record.title)", "", "会议时间：\(record.startedAt?.formatted(date: .numeric, time: .shortened) ?? "未记录")", ""]
+        if let background = record.background?.trimmingCharacters(in: .whitespacesAndNewlines), !background.isEmpty {
+            lines += ["## 会议背景", "", background, ""]
+        }
+        if let goals = record.goals?.trimmingCharacters(in: .whitespacesAndNewlines), !goals.isEmpty {
+            lines += ["## 会议目标", "", goals, ""]
+        }
         for kind in NoteKind.allCases {
             let title: String
             switch kind { case .topic: title = "当前议题"; case .decision: title = "已达成共识"; case .action: title = "待办事项"; case .openQuestion: title = "未决问题" }

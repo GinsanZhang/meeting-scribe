@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Testing
 import MeetingScribeCore
 @testable import MeetingScribe
@@ -150,4 +151,42 @@ private actor FirstQuestionWaits: AssistantGenerating {
         if first == nil { await withCheckedContinuation { waiters.append($0) } }
     }
     func releaseFirst() { first?.resume(); first = nil }
+}
+
+@MainActor @Test func refreshingUnchangedHistoryAndKnowledgeDoesNotRepublishState() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("Meetings")
+    let archive = try MeetingArchive(directory: directory)
+    var meeting = MeetingRecord(title: "已归档会议", mode: .online, background: "背景", goals: "目标")
+    meeting.phase = .review
+    meeting.utterances = [Utterance(text: "周五确认", start: 0, end: 1, source: .system, speaker: .remote)]
+    try await archive.save(meeting)
+    let stateJSON: [String: Any] = [
+        "revision": 3,
+        "notes": [[
+            "id": UUID().uuidString,
+            "kind": "topic",
+            "text": "已有纪要",
+            "utteranceIDs": [meeting.utterances[0].id.uuidString]
+        ]]
+    ]
+    let state = try JSONDecoder().decode(AssistantState.self, from: JSONSerialization.data(withJSONObject: stateJSON))
+    try await archive.saveAssistant(state, for: meeting.id)
+
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("Knowledge"))
+    _ = try await library.createProject(name: "默认项目")
+    let session = MeetingSession(storageDirectory: directory)
+    #expect(await session.reviewMeeting(meeting.id))
+    await session.refreshHistory()
+    await session.refreshKnowledge()
+
+    var changes = 0
+    let observation = session.objectWillChange.sink { _ in changes += 1 }
+    defer { observation.cancel() }
+    for _ in 0..<5 {
+        await session.refreshHistory()
+        await session.refreshKnowledge()
+    }
+    #expect(changes == 0)
 }

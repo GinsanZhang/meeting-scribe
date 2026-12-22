@@ -289,14 +289,31 @@ public actor SpeakerDirectory {
 
     public func resolve(_ record: MeetingRecord) -> MeetingRecord {
         var result = record
+        let links = storage.links.filter { $0.meetingID == record.id }
+        guard !links.isEmpty else {
+            result.utterances = record.utterances.map { original in
+                var utterance = original
+                let base = original.originalSpeaker ?? original.speaker
+                utterance.originalSpeaker = base
+                utterance.speaker = base
+                return utterance
+            }
+            if let history = record.utteranceHistory {
+                var historical = record
+                historical.utterances = history
+                historical.utteranceHistory = nil
+                result.utteranceHistory = resolve(historical).utterances
+            }
+            return result
+        }
+        let contacts = Dictionary(uniqueKeysWithValues: storage.contacts.map { ($0.id, $0) })
         result.utterances = record.utterances.map { original in
             var utterance = original
             let base = original.originalSpeaker ?? original.speaker
             utterance.originalSpeaker = base
             utterance.speaker = base
-            for link in storage.links where link.meetingID == record.id {
-                if matches(link, utterance: original),
-                   let contact = storage.contacts.first(where: { $0.id == link.contactID }) {
+            for link in links where matches(link, utterance: original) {
+                if let contact = contacts[link.contactID] {
                     utterance.speaker = contact.identity
                 }
             }

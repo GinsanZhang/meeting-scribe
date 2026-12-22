@@ -46,7 +46,7 @@ public actor TencentSpeakerConnectionFactory: OnlineSpeakerConnectionFactory {
         credentials = value
     }
 
-    public func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+    public func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection {
         guard let credentials else { throw ConfigurationError.missingCredentials }
         let voiceID = UUID().uuidString
         let url = try TencentSpeakerStreamRequest.url(appID: credentials.appID, secretID: credentials.secretID,

@@ -1,20 +1,5 @@
 import Foundation
 
-/// Select a quiet 100 ms interval in the final two seconds of a full window.
-enum TranscriptionWindowing {
-    static func quietBoundary(in samples: [Float]) -> Int {
-        guard samples.count >= 96_000 else { return samples.count }
-        let width = 1_600
-        var bestEnergy = 0.008 * 0.008
-        var boundary = 96_000
-        for start in stride(from: 64_000, through: 94_400, by: width) {
-            let energy = samples[start..<(start + width)].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(width)
-            if energy <= bestEnergy { bestEnergy = energy; boundary = start + width / 2 }
-        }
-        return boundary
-    }
-}
-
 /// Errors surfaced before or during an online transcription request.
 public enum CloudTranscriptionError: Error, LocalizedError, Equatable, Sendable {
     case missingAPIKey

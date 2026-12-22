@@ -12,6 +12,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.transcriptionProvider) private var transcriptionProviderRaw = TranscriptionProvider.online.rawValue
     @AppStorage(SettingsKey.onlineTranscriptionModel) private var onlineTranscriptionModel = SiliconFlowSpeechRecognizer.modelID
     @AppStorage(SettingsKey.expectedSpeakers) private var expectedSpeakers = 0
+    @AppStorage(SettingsKey.glossary) private var glossaryText = ""
+    @AppStorage(SettingsKey.speechSeparationEnabled) private var speechSeparationEnabled = false
 
     @State private var openRouterKeyInput = ""
     @State private var siliconFlowKeyInput = ""
@@ -23,6 +25,10 @@ struct SettingsView: View {
     @State private var tencentAppIDSaved = false
     @State private var tencentSecretIDSaved = false
     @State private var tencentSecretKeySaved = false
+    @State private var qwenAPIKeyInput = ""
+    @State private var qwenWorkspaceIDInput = ""
+    @State private var qwenAPIKeySaved = false
+    @State private var qwenWorkspaceIDSaved = false
     @State private var notice = ""
     @State private var checkingKeys = true
     @State private var unknownAccounts: Set<String> = []
@@ -37,6 +43,10 @@ struct SettingsView: View {
     @State private var testingTranscription = false
     @State private var transcriptionTestResult: String?
     @State private var transcriptionTestID = UUID()
+    @State private var separationModelInstalled = false
+    @State private var separationDownloading = false
+    @State private var separationProgress: Double = 0
+    @State private var separationNotice = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -109,6 +119,9 @@ struct SettingsView: View {
         .task {
             await refreshKeyStatuses()
         }
+        .task {
+            await refreshSpeechSeparationStatus()
+        }
         .confirmationDialog("删除本机保存的这个服务密钥？之后需要重新输入才能使用云端辅助。", isPresented: Binding(get: { deletingAccount != nil }, set: { if !$0 { deletingAccount = nil } })) {
             Button("删除密钥", role: .destructive) {
                 guard let account = deletingAccount else { return }
@@ -127,6 +140,8 @@ struct SettingsView: View {
                         case SettingsKey.tencentAppID: tencentAppIDSaved = false
                         case SettingsKey.tencentSecretID: tencentSecretIDSaved = false
                         case SettingsKey.tencentSecretKey: tencentSecretKeySaved = false
+                        case SettingsKey.qwenAPIKey: qwenAPIKeySaved = false
+                        case SettingsKey.qwenWorkspaceID: qwenWorkspaceIDSaved = false
                         default: break
                         }
                         notice = "已删除本机保存的服务密钥。"
@@ -236,6 +251,7 @@ struct SettingsView: View {
                     Picker("转录服务", selection: $transcriptionProviderRaw) {
                         Text(TranscriptionProvider.online.displayName).tag(TranscriptionProvider.online.rawValue)
                         Text(TranscriptionProvider.tencent.displayName).tag(TranscriptionProvider.tencent.rawValue)
+                        Text(TranscriptionProvider.qwenASR.displayName).tag(TranscriptionProvider.qwenASR.rawValue)
                     }
                     .labelsHidden()
                 }
@@ -247,6 +263,30 @@ struct SettingsView: View {
                     Text("实验性功能：会议音频会发送至腾讯云进行实时转录和说话人分离，可能产生费用。说话人标签和跨会议声纹候选都需要人工核对；该功能尚未完成真实服务验收。")
                         .font(.caption)
                         .foregroundStyle(MeetingTheme.apricot)
+                    Text("补转录仍使用硅基流动，需另行配置其密钥。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    apiKeyRow(label: "硅基流动 API Key（补转录）", input: $siliconFlowKeyInput, saved: $siliconFlowKeySaved, account: SummaryProvider.siliconFlow.rawValue)
+                } else if transcriptionProviderRaw == TranscriptionProvider.qwenASR.rawValue {
+                    apiKeyRow(label: "阿里云百炼 API Key", input: $qwenAPIKeyInput, saved: $qwenAPIKeySaved, account: SettingsKey.qwenAPIKey)
+                    apiKeyRow(label: "接入地址 / 空间 ID（可留空）", input: $qwenWorkspaceIDInput, saved: $qwenWorkspaceIDSaved, account: SettingsKey.qwenWorkspaceID)
+                    Text("留空使用千问平台北京地址（wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference）；页面若给出 https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1，可直接粘贴；阿里云百炼也可填业务空间 ID（WorkspaceId）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("实验性功能：使用阿里云百炼 / 千问平台 Qwen-Audio-3.1-ASR-Flash-Streaming 流式识别，会议音频会实时发送并可能产生费用。专有名词与联系人姓名会作为即时热词随任务发送；识别结果带句级时间戳。已在千问平台北京地址完成静音连接验证，尚需真实会议验收。")
+                        .font(.caption)
+                        .foregroundStyle(MeetingTheme.apricot)
+                    HStack(spacing: 10) {
+                        Button(testingTranscription ? "正在测试…" : "测试流式连接") { testQwenTranscriptionConnection() }
+                            .buttonStyle(.bordered)
+                            .disabled(testingTranscription || checkingKeys || !busyAccounts.isEmpty || !(qwenAPIKeySaved || unknownAccounts.contains(SettingsKey.qwenAPIKey)))
+                        if testingTranscription { ProgressView().controlSize(.small) }
+                        if let transcriptionTestResult { Text(transcriptionTestResult).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                    }
+                    Text("测试只建立一个一秒静音的流式识别任务，不发送麦克风或会议录音；可能产生极少量服务费用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("补转录仍使用硅基流动，需另行配置其密钥。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -282,8 +322,105 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                if transcriptionProviderRaw != TranscriptionProvider.tencent.rawValue {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("专有名词与别名").font(.system(size: 13.5, weight: .medium))
+                        TextEditor(text: $glossaryText)
+                            .font(.system(size: 12.5))
+                            .frame(height: 64)
+                            .padding(4)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+                        Text(transcriptionProviderRaw == TranscriptionProvider.qwenASR.rawValue
+                             ? "每行一个名词，会作为即时热词随百炼流式任务发送（已关联联系人姓名自动加入）；下一场会议生效。"
+                             : "每行一个名词，转录后会把同音错字改回（如 夏总 纠正 下总）。非谐音的误识别写成“夏总=下属,下总”。已关联联系人的姓名会自动参与纠错；下一场会议生效。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                    }
+                }
+
+                if transcriptionProviderRaw == TranscriptionProvider.online.rawValue {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("多人同时说话时分离人声（实验）").font(.system(size: 13.5, weight: .medium))
+                                Text(separationStatusText)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineSpacing(2)
+                            }
+                            Spacer()
+                            if separationDownloading {
+                                HStack(spacing: 6) {
+                                    ProgressView(value: separationProgress).frame(width: 80)
+                                    Text("\(Int(separationProgress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                            } else if separationModelInstalled {
+                                Toggle("", isOn: $speechSeparationEnabled).labelsHidden().toggleStyle(.switch)
+                            } else {
+                                Button("下载模型（约 190 MB）") { Task { await installSpeechSeparationModel() } }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                        if !separationNotice.isEmpty {
+                            Text(separationNotice).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("本机模型只处理同时说话的两个人：拆分后分别识别并标为“说话人 1/2”（按音高排序，非声纹确认）。模型文件来自开源 MossFormer2-SS CoreML 转换，音频不上传；只对面对面会议生效，下一场会议开始使用。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                    }
+                }
             }
         }
+    }
+
+    private var offlineNoticeText: String {
+        switch TranscriptionProvider.active(for: transcriptionProviderRaw) {
+        case .tencent:
+            return "腾讯云说话人标签为候选结果，请核对后关联身份。"
+        case .qwenASR:
+            return "当前使用阿里云百炼流式转录，暂不自动区分线下说话人；说话人标签为候选结果，请核对后关联身份。"
+        case .online:
+            return speechSeparationEnabled
+                ? "当前使用硅基流动转录；多人同时说话时会由本机模型拆分并标为“说话人 1/2”，标签按音高排序，需人工核对。"
+                : "当前使用硅基流动转录，暂不自动区分线下说话人。"
+        }
+    }
+
+    private var separationStatusText: String {
+        if separationDownloading { return "正在下载人声分离模型，请保持网络连接…" }
+        if separationModelInstalled {
+            return speechSeparationEnabled
+                ? "已开启：下一场面对面会议中，两人同时说话会拆开分别识别。"
+                : "模型已安装，当前未开启。"
+        }
+        return "尚未安装人声分离模型。"
+    }
+
+    private func refreshSpeechSeparationStatus() async {
+        separationModelInstalled = await SpeechSeparationModelStore.shared.isInstalled()
+        if !separationModelInstalled { speechSeparationEnabled = false }
+    }
+
+    private func installSpeechSeparationModel() async {
+        guard !separationDownloading else { return }
+        separationDownloading = true
+        separationProgress = 0
+        separationNotice = ""
+        do {
+            try await SpeechSeparationModelStore.shared.install { value in
+                Task { @MainActor in separationProgress = value }
+            }
+            separationModelInstalled = await SpeechSeparationModelStore.shared.isInstalled()
+            if separationModelInstalled { speechSeparationEnabled = true }
+        } catch {
+            separationNotice = "安装失败：\(error.localizedDescription)"
+        }
+        separationDownloading = false
     }
 
     private var retentionSection: some View {
@@ -384,9 +521,7 @@ struct SettingsView: View {
 
     private var offlineNoticeSection: some View {
         settingsCard(title: "线下会议说明", icon: "person.2") {
-            Text(transcriptionProviderRaw == TranscriptionProvider.tencent.rawValue
-                 ? "腾讯云说话人标签为候选结果，请核对后关联身份。"
-                 : "当前使用硅基流动转录，暂不自动区分线下说话人。")
+            Text(offlineNoticeText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -423,9 +558,12 @@ struct SettingsView: View {
         async let appID = checker.status(account: SettingsKey.tencentAppID)
         async let secretID = checker.status(account: SettingsKey.tencentSecretID)
         async let secretKey = checker.status(account: SettingsKey.tencentSecretKey)
+        async let qwenKey = checker.status(account: SettingsKey.qwenAPIKey)
+        async let qwenWorkspace = checker.status(account: SettingsKey.qwenWorkspaceID)
         let statuses = await [
             (SummaryProvider.openRouter.rawValue, openRouter), (SummaryProvider.siliconFlow.rawValue, siliconFlow),
-            (SettingsKey.tencentAppID, appID), (SettingsKey.tencentSecretID, secretID), (SettingsKey.tencentSecretKey, secretKey)
+            (SettingsKey.tencentAppID, appID), (SettingsKey.tencentSecretID, secretID), (SettingsKey.tencentSecretKey, secretKey),
+            (SettingsKey.qwenAPIKey, qwenKey), (SettingsKey.qwenWorkspaceID, qwenWorkspace)
         ]
         guard !Task.isCancelled else { return }
         let values = Dictionary(uniqueKeysWithValues: statuses)
@@ -434,6 +572,8 @@ struct SettingsView: View {
         tencentAppIDSaved = values[SettingsKey.tencentAppID] == .present
         tencentSecretIDSaved = values[SettingsKey.tencentSecretID] == .present
         tencentSecretKeySaved = values[SettingsKey.tencentSecretKey] == .present
+        qwenAPIKeySaved = values[SettingsKey.qwenAPIKey] == .present
+        qwenWorkspaceIDSaved = values[SettingsKey.qwenWorkspaceID] == .present
         unknownAccounts = Set(statuses.filter { $0.1 == .unknown }.map(\.0))
         checkingKeys = false
     }
@@ -466,6 +606,27 @@ struct SettingsView: View {
         transcriptionTestID = UUID()
         testingTranscription = false
         transcriptionTestResult = nil
+    }
+
+    private func testQwenTranscriptionConnection() {
+        let requestID = UUID()
+        transcriptionTestID = requestID
+        testingTranscription = true
+        transcriptionTestResult = nil
+        Task {
+            do {
+                guard let credentials = try await CredentialReader().qwenCredentials() else {
+                    throw QwenASRConfigurationError.missingCredentials
+                }
+                try await QwenASRConnectionCheck.run(credentials: credentials)
+                guard transcriptionTestID == requestID else { return }
+                transcriptionTestResult = "连接成功，百炼流式任务已建立并正常结束。"
+            } catch {
+                guard transcriptionTestID == requestID else { return }
+                transcriptionTestResult = "测试失败：\(error.localizedDescription)"
+            }
+            testingTranscription = false
+        }
     }
 
     private func testTranscriptionConnection() {

@@ -6,6 +6,7 @@ import Testing
     #expect(TranscriptionProvider.active(for: "local") == .online)
     #expect(TranscriptionProvider.active(for: "unexpected") == .online)
     #expect(TranscriptionProvider.active(for: "tencent") == .tencent)
+    #expect(TranscriptionProvider.active(for: "qwenASR") == .qwenASR)
 }
 
 @Test func assistantSelectionFallsBackToAnOnlineModelForLegacyAndEmptySettings() {
@@ -18,6 +19,6 @@ import Testing
 }
 
 @Test func providerChoicesExposeOnlyOnlineServices() {
-    #expect(TranscriptionProvider.allCases.map(\.rawValue) == ["online", "tencent"])
+    #expect(TranscriptionProvider.allCases.map(\.rawValue) == ["online", "tencent", "qwenASR"])
     #expect(SummaryProvider.allCases.map(\.rawValue) == ["openRouter", "siliconFlow"])
 }

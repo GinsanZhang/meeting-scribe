@@ -116,13 +116,22 @@ public struct MeetingRecord: Identifiable, Codable, Sendable {
     public var utteranceHistory: [Utterance]?
     public var utterances: [Utterance] = []
     public var recordingSettings: MeetingRecordingSettings?
+    /// User-written context supplied before recording starts. The assistant sees
+    /// it as background (never as instructions) while minutes are generated.
+    public var background: String?
+    /// What the meeting is expected to achieve; used to follow progress and
+    /// surface gaps without treating goals as confirmed outcomes.
+    public var goals: String?
     public internal(set) var revision: Int? = 0
 
-    public init(id: UUID = UUID(), title: String, mode: MeetingMode, recordingSettings: MeetingRecordingSettings? = nil) {
+    public init(id: UUID = UUID(), title: String, mode: MeetingMode, recordingSettings: MeetingRecordingSettings? = nil,
+                background: String? = nil, goals: String? = nil) {
         self.id = id
         self.title = title
         self.mode = mode
         self.recordingSettings = recordingSettings
+        self.background = background
+        self.goals = goals
     }
 
     public func speechEvidence(for id: UUID?, textAtGeneration: String? = nil) -> MeetingSpeechEvidence {
@@ -150,8 +159,10 @@ public struct MeetingSpeechEvidence: Sendable {
 public struct MeetingWorkspace: Sendable {
     public private(set) var record: MeetingRecord
 
-    public init(title: String, mode: MeetingMode, recordingSettings: MeetingRecordingSettings? = nil) {
-        record = MeetingRecord(title: title, mode: mode, recordingSettings: recordingSettings)
+    public init(title: String, mode: MeetingMode, recordingSettings: MeetingRecordingSettings? = nil,
+                background: String? = nil, goals: String? = nil) {
+        record = MeetingRecord(title: title, mode: mode, recordingSettings: recordingSettings,
+                               background: background, goals: goals)
     }
 
     public mutating func start(at date: Date) throws {

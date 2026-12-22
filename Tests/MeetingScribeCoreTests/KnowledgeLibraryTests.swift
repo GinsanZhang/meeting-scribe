@@ -291,3 +291,40 @@ private struct ConfirmedMinutesModel: AssistantGenerating {
     #expect(retried.version == 2)
     #expect(retried.issue == nil)
 }
+
+@Test func catalogVersionsSeparateListingChangesFromEvidenceChanges() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("交付.txt")
+    try "交付安排：周五验收，周一上线。".write(to: file, atomically: true, encoding: .utf8)
+    let library = try KnowledgeLibrary(directory: root.appendingPathComponent("library"))
+    let snapshotBefore = await library.currentSnapshotVersion
+    let evidenceBefore = await library.currentEvidenceVersion
+    let document = try await library.importFile(file)
+    let passage = try #require(document.passages.first)
+    let snapshotAfterImport = await library.currentSnapshotVersion
+    let evidenceAfterImport = await library.currentEvidenceVersion
+    #expect(snapshotAfterImport > snapshotBefore)
+    #expect(evidenceAfterImport > evidenceBefore)
+    #expect(await library.areCurrent([passage.id]))
+
+    let project = try await library.createProject(name: "交付项目")
+    #expect(await library.currentSnapshotVersion == snapshotAfterImport + 1)
+    #expect(await library.currentEvidenceVersion == evidenceAfterImport)
+    try await library.assignDocument(document.id, to: project.id)
+    #expect(await library.currentSnapshotVersion == snapshotAfterImport + 2)
+    #expect(await library.currentEvidenceVersion == evidenceAfterImport)
+
+    try "交付安排：周五验收，下周二上线。".write(to: file, atomically: true, encoding: .utf8)
+    let replaced = try await library.importFile(file, replacing: document.id)
+    #expect(await library.currentEvidenceVersion == evidenceAfterImport + 1)
+    #expect(!(await library.areCurrent([passage.id])))
+    let newPassage = try #require(replaced.passages.first { $0.version == replaced.version })
+    #expect(await library.areCurrent([newPassage.id]))
+    #expect(await library.resolve(passage.id).status == .superseded)
+
+    try await library.remove(document.id)
+    #expect(await library.resolve(newPassage.id).status == .removed)
+    #expect(!(await library.areCurrent([newPassage.id])))
+}

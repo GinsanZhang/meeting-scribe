@@ -47,6 +47,7 @@ struct PreparationView: View {
             VStack(alignment: .leading, spacing: 22) {
                 heroHeader
                 meetingNameRow
+                meetingContextSection
                 meetingModeRow
                 audioSourcesSection
                 knowledgeSection
@@ -87,6 +88,63 @@ struct PreparationView: View {
                 .background(MeetingTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(MeetingTheme.cardBorder, lineWidth: 1))
                 .disabled(session.isPreparing)
+        }
+    }
+
+    private var meetingContextSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("会议背景与目标", systemImage: "text.alignleft")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("可选 · 作为秘书理解会议的上下文")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                contextEditor(
+                    title: "会议背景",
+                    placeholder: "例如：参会人、项目/客户背景、此前进展或争议点…",
+                    text: $session.meetingBackground
+                )
+                contextEditor(
+                    title: "会议目标",
+                    placeholder: "例如：确认交付时间与负责人，明确下一步验收安排…",
+                    text: $session.meetingGoals
+                )
+                Text("秘书会结合背景与目标理解议题、跟进讨论并提示遗漏；背景仅作参考，不会当作已确认结论。建议简明填写，作为上下文过长时会截取首段。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+            }
+            .padding(16)
+            .background(MeetingTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(MeetingTheme.cardBorder, lineWidth: 1))
+        }
+    }
+
+    private func contextEditor(title: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+            ZStack(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: text)
+                    .font(.system(size: 13.5))
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .frame(minHeight: 58, maxHeight: 84)
+                    .disabled(session.isPreparing)
+            }
+            .background(MeetingTheme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(MeetingTheme.cardBorder, lineWidth: 1))
         }
     }
 
@@ -389,9 +447,7 @@ struct PreparationView: View {
 
                 if speakerNotesExpanded {
                     Divider().padding(.horizontal, 14)
-                    Text(transcriptionProvider == .tencent
-                         ? "已选腾讯云流式说话人分离（实验性）；会议中仍可逐段试听、关联联系人或拆分片段。"
-                         : "线上会议默认按麦克风/系统音区分“我”与“对方”；会议中或归档后可逐段关联具体联系人。")
+                    Text(transcriptionSpeakerNote)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineSpacing(3)
@@ -508,11 +564,25 @@ struct PreparationView: View {
         return "在线服务状态待确认"
     }
 
+    private var transcriptionSpeakerNote: String {
+        switch transcriptionProvider {
+        case .tencent:
+            return "已选腾讯云流式说话人分离（实验性）；会议中仍可逐段试听、关联联系人或拆分片段。"
+        case .qwenASR:
+            return "已选阿里云百炼流式转录（实验性），暂不自动区分说话人；会议中或归档后可逐段关联具体联系人。"
+        case .online:
+            return "线上会议默认按麦克风/系统音区分“我”与“对方”；会议中或归档后可逐段关联具体联系人。"
+        }
+    }
+
     private func refreshCredentialChecks() async {
         let checker = CredentialStatusChecker()
-        let transcriptionAccount: String = transcriptionProvider == .tencent
-            ? SettingsKey.tencentSecretKey
-            : SummaryProvider.siliconFlow.rawValue
+        let transcriptionAccount: String
+        switch transcriptionProvider {
+        case .tencent: transcriptionAccount = SettingsKey.tencentSecretKey
+        case .qwenASR: transcriptionAccount = SettingsKey.qwenAPIKey
+        case .online: transcriptionAccount = SummaryProvider.siliconFlow.rawValue
+        }
         let assistantAccount = summaryProvider.rawValue
         async let tStatus = checker.status(account: transcriptionAccount)
         async let aStatus = checker.status(account: assistantAccount)

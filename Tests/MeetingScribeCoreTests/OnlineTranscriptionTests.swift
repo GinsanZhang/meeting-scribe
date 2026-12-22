@@ -316,22 +316,22 @@ private struct UnresponsiveSpeechTransport: TranscriptionHTTPTransport {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let archive = try MeetingArchive(directory: root)
-    let gap = MeetingProcessingIssue(id: UUID(), kind: .transcription, source: .microphone, start: 0, end: 12, message: "未转录")
+    let gap = MeetingProcessingIssue(id: UUID(), kind: .transcription, source: .microphone, start: 0, end: 20, message: "未转录")
     var meeting = MeetingRecord(title: "长片段重试", mode: .online)
     meeting.phase = .review
     meeting.processingIssues = [gap]
     try await archive.save(meeting)
-    try await archive.appendAudio([Float](repeating: 0.1, count: 192_000), source: .microphone, at: 0, to: meeting.id)
+    try await archive.appendAudio([Float](repeating: 0.1, count: 320_000), source: .microphone, at: 0, to: meeting.id)
     await #expect(throws: CloudTranscriptionError.timedOut) {
         try await archive.retryTranscription(issueID: gap.id, in: meeting.id, recognizer: SecondWindowFails())
     }
     let saved = try await archive.load(meeting.id)
     #expect(saved.utterances.isEmpty)
     #expect(saved.processingIssues?.first?.id == gap.id)
-    #expect(saved.processingIssues?.first?.end == 12)
+    #expect(saved.processingIssues?.first?.end == 20)
 }
 
-@Test func retryingALongGapUsesQuietBoundariesWithoutRepeatingAudio() async throws {
+@Test func retryingALongGapSplitsAtPausesWithoutRepeatingAudio() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let archive = try MeetingArchive(directory: root)
@@ -341,13 +341,12 @@ private struct UnresponsiveSpeechTransport: TranscriptionHTTPTransport {
     meeting.processingIssues = [gap]
     try await archive.save(meeting)
     var samples = [Float](repeating: 0.2, count: 192_000)
-    for index in 67_200..<70_400 { samples[index] = 0.0001 }
+    for index in 96_000..<112_000 { samples[index] = 0.0001 }
     try await archive.appendAudio(samples, source: .microphone, at: 0, to: meeting.id)
     let recognizer = RetryWindowProbe()
     _ = try await archive.retryTranscription(issueID: gap.id, in: meeting.id, recognizer: recognizer)
     let windows = await recognizer.windows
-    #expect(windows.count == 3)
-    #expect(windows[0].count < 96_000)
+    #expect(windows.map(\.count) == [98_800, 93_200])
     #expect(windows.flatMap { $0 } == samples)
 }
 

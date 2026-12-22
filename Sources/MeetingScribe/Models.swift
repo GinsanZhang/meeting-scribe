@@ -58,6 +58,7 @@ struct TranscriptSegment: Identifiable, Sendable {
 enum TranscriptionProvider: String, CaseIterable, Identifiable, Sendable {
     case online
     case tencent
+    case qwenASR
 
     var id: String { rawValue }
 
@@ -65,11 +66,16 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .online: return "在线 · 硅基流动"
         case .tencent: return "在线 · 腾讯云（说话人分离）"
+        case .qwenASR: return "在线 · 阿里云百炼 Qwen-Audio（流式）"
         }
     }
 
     static func active(for stored: String?) -> TranscriptionProvider {
-        stored == Self.tencent.rawValue ? .tencent : .online
+        switch stored {
+        case Self.tencent.rawValue: return .tencent
+        case Self.qwenASR.rawValue: return .qwenASR
+        default: return .online
+        }
     }
 }
 
@@ -110,6 +116,14 @@ enum SummaryProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Qwen3-series models on SiliconFlow enable thinking by default, which can
+    /// push a live-summary request past its response deadline.
+    func disablesThinking(for model: String) -> Bool {
+        guard self == .siliconFlow else { return false }
+        let name = model.lowercased()
+        return name.contains("qwen3") || name.contains("qwq")
+    }
+
     var needsAPIKey: Bool { true }
 }
 
@@ -124,7 +138,11 @@ enum SettingsKey {
     static let tencentAppID = "tencentSpeakerAppID"
     static let tencentSecretID = "tencentSpeakerSecretID"
     static let tencentSecretKey = "tencentSpeakerSecretKey"
+    static let qwenAPIKey = "qwenAPIKey"
+    static let qwenWorkspaceID = "qwenWorkspaceID"
     static let expectedSpeakers = "expectedSpeakers"
+    static let glossary = "transcriptionGlossary"
+    static let speechSeparationEnabled = "speechSeparationEnabled"
     static let meetingMode = "meetingMode"
     static let captureSystemAudio = "captureSystemAudio"
     static let microphoneUID = "microphoneUID"

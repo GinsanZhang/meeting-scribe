@@ -33,6 +33,7 @@ struct ContentView: View {
     @State private var companionActivity: SecretaryActivity?
     @State private var showingAssistantControls = false
     @State private var highlightedUtteranceID: UUID?
+    @State private var scopeSyncTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKey.meetingMode) private var modeRaw = MeetingMode.online.rawValue
 
@@ -119,11 +120,12 @@ struct ContentView: View {
         .sheet(isPresented: $showingTrash) { MeetingTrashSheet(session: session) }
         .task {
             session.mode = MeetingMode(rawValue: modeRaw) ?? .online
-            await session.refreshHistory()
-            await session.refreshKnowledge()
-            await session.loadDataManagement()
-            await session.refreshContacts()
             session.refreshAudioInputs()
+            async let historyLoad: Void = session.refreshHistory()
+            async let knowledgeLoad: Void = session.refreshKnowledge()
+            async let dataLoad: Void = session.loadDataManagement()
+            async let contactsLoad: Void = session.refreshContacts()
+            _ = await (historyLoad, knowledgeLoad, dataLoad, contactsLoad)
         }
         .onChange(of: session.mode) { _, mode in modeRaw = mode.rawValue }
         .onChange(of: section) { _, _ in
@@ -137,8 +139,8 @@ struct ContentView: View {
         .onChange(of: session.systemAudioEnabled) { _, enabled in
             UserDefaults.standard.set(enabled, forKey: SettingsKey.captureSystemAudio)
         }
-        .onChange(of: session.selectedDocumentIDs) { _, _ in Task { await session.knowledgeScopeChanged() } }
-        .onChange(of: session.selectedKnowledgeProjectIDs) { _, _ in Task { await session.knowledgeScopeChanged() } }
+        .onChange(of: session.selectedDocumentIDs) { _, _ in scheduleKnowledgeScopeSync() }
+        .onChange(of: session.selectedKnowledgeProjectIDs) { _, _ in scheduleKnowledgeScopeSync() }
         .onChange(of: session.currentAssistantPreferences) { _, _ in Task { await session.assistantPreferencesChanged() } }
         .onChange(of: session.microphoneUID) { _, value in UserDefaults.standard.set(value, forKey: SettingsKey.microphoneUID) }
         .task(id: session.assistantState.assistance.last.map { "\($0.id.uuidString):\($0.status.rawValue)" }) {
@@ -245,6 +247,7 @@ struct ContentView: View {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 13))
                     .padding(7)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("打开设置")
@@ -270,6 +273,9 @@ struct ContentView: View {
                             selected ? Color(red: 0.125, green: 0.455, blue: 0.415) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 9)
                         )
+                        // `.plain` buttons on macOS only hit-test drawn content; make the
+                        // whole padded row clickable instead of just the icon/text.
+                        .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(selected ? "已选中" : "")
@@ -311,6 +317,7 @@ struct ContentView: View {
                             : Color.clear,
                         in: RoundedRectangle(cornerRadius: 8)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
             }
@@ -326,6 +333,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .disabled(session.isRecording || session.isPreparing)
@@ -339,6 +347,7 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -622,6 +631,15 @@ struct ContentView: View {
         .padding(20)
         .frame(maxHeight: .infinity)
         .background(MeetingTheme.assistantSurface)
+    }
+
+    private func scheduleKnowledgeScopeSync() {
+        scopeSyncTask?.cancel()
+        scopeSyncTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            await session.knowledgeScopeChanged()
+        }
     }
 
     private var secretaryActivity: SecretaryActivity {

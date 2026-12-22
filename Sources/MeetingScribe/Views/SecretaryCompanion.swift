@@ -57,13 +57,16 @@ struct SecretaryCompanion: View {
     @State private var began = Date()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+        // Idle companions stay static: a continuously running 30 fps timeline on
+        // the history review sidebar and preparation screen made those tabs lag.
+        let animating = !reduceMotion && activity != .resting
+        TimelineView(.animation(minimumInterval: activity == .organizing || activity == .listening ? 1.0 / 30 : 1.0 / 15, paused: !animating)) { context in
             let elapsed = max(0, context.date.timeIntervalSince(began))
             let fraction = activity == .organizing
                 ? elapsed.truncatingRemainder(dividingBy: activity.duration) / activity.duration
                 : min(1, elapsed / activity.duration)
-            let pulse = reduceMotion ? 0 : sin(.pi * fraction)
-            let breath = reduceMotion ? 0 : sin(elapsed * .pi * 2 / 3.2)
+            let pulse = animating ? sin(.pi * fraction) : 0
+            let breath = animating ? sin(elapsed * .pi * 2 / 3.2) : 0
             ZStack(alignment: .topTrailing) {
                 Ellipse()
                     .fill(MeetingTheme.teal.opacity(0.11))
@@ -74,8 +77,8 @@ struct SecretaryCompanion: View {
                     .frame(width: width * 0.86, height: height * 0.86)
                     .overlay {
                         let cycle = elapsed.truncatingRemainder(dividingBy: 3.2)
-                        let blinking = !reduceMotion && (
-                            (activity == .resting || activity == .listening) && cycle > 1.48 && cycle < 1.65
+                        let blinking = animating && (
+                            activity == .listening && cycle > 1.48 && cycle < 1.65
                             || (activity == .organizing || activity == .ready) && fraction > 0.52 && fraction < 0.67
                         )
                         if blinking {

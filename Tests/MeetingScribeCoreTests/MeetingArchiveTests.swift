@@ -423,3 +423,35 @@ private struct RecoveryFixtureRecognizer: SpeechRecognizing {
     #expect(restored.assistant.knowledgeScope.documentIDs == [document])
     #expect(restored.assistant.knowledgeScope.projectIDs.isEmpty)
 }
+
+@Test func archiveCacheReturnsFreshRecordsAndAssistantStatesAfterUpdates() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let archive = try MeetingArchive(directory: directory)
+    var record = MeetingRecord(title: "缓存一致性", mode: .online, background: "旧背景", goals: "旧目标")
+    try await archive.save(record)
+    #expect(try await archive.load(record.id).title == "缓存一致性")
+    record.title = "缓存一致性（修订）"
+    record.background = "新背景"
+    record.goals = "新目标"
+    try await archive.save(record)
+    let reloaded = try await archive.load(record.id)
+    #expect(reloaded.title == "缓存一致性（修订）")
+    #expect(reloaded.background == "新背景" && reloaded.goals == "新目标")
+
+    func assistantState(revision: Int, noteTexts: [String]) throws -> AssistantState {
+        let json: [String: Any] = [
+            "revision": revision,
+            "notes": noteTexts.map { ["id": UUID().uuidString, "kind": "topic", "text": $0, "utteranceIDs": []] }
+        ]
+        return try JSONDecoder().decode(AssistantState.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+    try await archive.saveAssistant(try assistantState(revision: 1, noteTexts: ["第一版"]), for: record.id)
+    #expect(try await archive.loadAssistant(for: record.id).notes.first?.text == "第一版")
+    try await archive.saveAssistant(try assistantState(revision: 2, noteTexts: ["第一版", "第二版"]), for: record.id)
+    let latest = try await archive.loadAssistant(for: record.id)
+    #expect(latest.revision == 2 && latest.notes.count == 2)
+
+    let listing = try await archive.list(query: "修订")
+    #expect(listing.records.map(\.id) == [record.id])
+}

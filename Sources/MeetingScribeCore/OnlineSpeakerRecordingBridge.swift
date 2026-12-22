@@ -2,7 +2,18 @@ import Foundation
 
 public protocol OnlineSpeakerConnectionFactory: Sendable {
     func prepare() async throws
-    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection
+    func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection
+}
+
+/// Minimal streaming surface shared by providers (Tencent, Qwen). One
+/// connection carries one audio source for the whole meeting.
+public protocol OnlineTranscriptConnection: Sendable {
+    func isStreamFinished() async -> Bool
+    func start() async throws
+    func send(samples: [Float]) async throws
+    func receiveChanges() async throws -> [OnlineSpeakerStream.Sentence]
+    func finishSending() async throws
+    func close() async
 }
 
 public extension OnlineSpeakerConnectionFactory {
@@ -30,7 +41,7 @@ public enum OnlineSpeakerRecordingBridge {
     public enum BridgeError: Error, Equatable { case wrongSource, discontinuousAudio }
     private enum Completion: Sendable { case sending, receiving }
 
-    public static func run(connection: OnlineSpeakerConnection, session: RecordingSession, source: AudioSource,
+    public static func run(connection: any OnlineTranscriptConnection, session: RecordingSession, source: AudioSource,
                            start: TimeInterval, packets: AsyncStream<AudioPacket>,
                            pacer: any OnlineSpeakerPacing = RealtimeSpeakerPacer()) async throws {
         try await withTaskCancellationHandler {
@@ -40,7 +51,7 @@ public enum OnlineSpeakerRecordingBridge {
         }
     }
 
-    private static func runConnected(connection: OnlineSpeakerConnection, session: RecordingSession, source: AudioSource,
+    private static func runConnected(connection: any OnlineTranscriptConnection, session: RecordingSession, source: AudioSource,
                                      start: TimeInterval, packets: AsyncStream<AudioPacket>, pacer: any OnlineSpeakerPacing) async throws {
         try Task.checkCancellation()
         let track = try await session.beginStreamingTranscript(source: source, at: start)
@@ -68,7 +79,7 @@ public enum OnlineSpeakerRecordingBridge {
                 while true {
                     let result = try await connection.receiveChanges()
                     if !result.isEmpty { try await session.applyStreamingTranscript(result, for: track) }
-                    if await connection.isFinished { return .receiving }
+                    if await connection.isStreamFinished() { return .receiving }
                 }
             }
             do {

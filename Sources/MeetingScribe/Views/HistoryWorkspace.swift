@@ -35,7 +35,13 @@ struct HistoryWorkspace: View {
             }
         }
         .background(MeetingTheme.paper)
-        .task(id: session.historyQuery) { await session.refreshHistory() }
+        .task(id: session.historyQuery) {
+            if !session.historyQuery.isEmpty {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+            }
+            await session.refreshHistory()
+        }
         .onAppear {
             archiveProjectID = session.openedRecord?.projectID
         }
@@ -333,6 +339,23 @@ struct HistoryWorkspace: View {
 
                     SourceIssuesView(session: session, record: record)
 
+                    let backgroundText = record.background?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let goalsText = record.goals?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !backgroundText.isEmpty || !goalsText.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !backgroundText.isEmpty {
+                                meetingContextRow(title: "会议背景", icon: "text.alignleft", text: backgroundText)
+                            }
+                            if !goalsText.isEmpty {
+                                meetingContextRow(title: "会议目标", icon: "target", text: goalsText)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(MeetingTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(MeetingTheme.cardBorder, lineWidth: 1))
+                    }
+
                     if record.audioRemovedAt != nil {
                         Label("录音已清理，文字和纪要仍保留。", systemImage: "waveform.slash")
                             .font(.caption)
@@ -404,6 +427,19 @@ struct HistoryWorkspace: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func meetingContextRow(title: String, icon: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(MeetingTheme.teal)
+            Text(text)
+                .font(.system(size: 13.5))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func summaryNotesCard(

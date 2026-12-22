@@ -29,6 +29,8 @@ public enum AudioRetentionPolicy: Codable, Equatable, Sendable { case keepForeve
 /// Persistent local records, accessed through the same API after app restarts.
 public actor MeetingArchive {
     private let directory: URL
+    private var recordCache: [UUID: (modified: Date?, record: MeetingRecord)] = [:]
+    private var assistantCache: [UUID: (modified: Date, state: AssistantState)] = [:]
 
     public init(directory: URL) throws {
         self.directory = directory
@@ -37,15 +39,28 @@ public actor MeetingArchive {
     }
 
     public func save(_ record: MeetingRecord) throws {
-        if FileManager.default.fileExists(atPath: recordURL(record.id).path) {
+        let url = recordURL(record.id)
+        if FileManager.default.fileExists(atPath: url.path) {
             guard (try load(record.id).revision ?? 0) <= (record.revision ?? 0) else { return }
         }
         let data = try JSONEncoder().encode(record)
-        try data.write(to: recordURL(record.id), options: .atomic)
+        try data.write(to: url, options: .atomic)
+        if let modified = modificationDate(url) { recordCache[record.id] = (modified, record) }
     }
 
     public func load(_ id: UUID) throws -> MeetingRecord {
-        try JSONDecoder().decode(MeetingRecord.self, from: Data(contentsOf: recordURL(id)))
+        let url = recordURL(id)
+        let modified = modificationDate(url)
+        if modified == nil, !FileManager.default.fileExists(atPath: url.path) {
+            recordCache[id] = nil
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        if let modified, let cached = recordCache[id], cached.modified == modified {
+            return cached.record
+        }
+        let record = try JSONDecoder().decode(MeetingRecord.self, from: Data(contentsOf: url))
+        if let modified { recordCache[id] = (modified, record) }
+        return record
     }
 
     public func open(_ id: UUID) throws -> ArchivedMeeting {
@@ -57,13 +72,21 @@ public actor MeetingArchive {
         guard try loadAssistant(for: id).revision <= state.revision else { return }
         let folder = directory.appendingPathComponent("assistant")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try JSONEncoder().encode(state).write(to: folder.appendingPathComponent(id.uuidString).appendingPathExtension("json"), options: .atomic)
+        let url = assistantURL(id)
+        try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        if let modified = modificationDate(url) { assistantCache[id] = (modified, state) }
     }
 
     public func loadAssistant(for id: UUID) throws -> AssistantState {
-        let url = directory.appendingPathComponent("assistant").appendingPathComponent(id.uuidString).appendingPathExtension("json")
-        guard FileManager.default.fileExists(atPath: url.path) else { return AssistantState() }
-        return try JSONDecoder().decode(AssistantState.self, from: Data(contentsOf: url))
+        let url = assistantURL(id)
+        guard let modified = modificationDate(url) else {
+            assistantCache[id] = nil
+            return AssistantState()
+        }
+        if let cached = assistantCache[id], cached.modified == modified { return cached.state }
+        let state = try JSONDecoder().decode(AssistantState.self, from: Data(contentsOf: url))
+        assistantCache[id] = (modified, state)
+        return state
     }
 
     public func list(query: String = "", since: Date? = nil, until: Date? = nil) throws -> ArchiveListing {
@@ -152,32 +175,39 @@ public actor MeetingArchive {
         }
         if cursor < finalFrame { uncovered.append(cursor..<finalFrame) }
         for range in uncovered {
-          var startFrame = range.lowerBound
-          while startFrame < range.upperBound {
-            try Task.checkCancellation()
-            let start = Double(startFrame) / 16_000
-            let candidateEnd = min(range.upperBound, startFrame + 96_000)
-            let clip = Utterance(text: "", start: start, end: Double(candidateEnd) / 16_000, source: issue.source, speaker: .unknown)
-            let candidate = try audioSamples(for: clip, in: id)
-            let count = TranscriptionWindowing.quietBoundary(in: candidate)
-            let samples = Array(candidate.prefix(count))
-            let end = Double(startFrame + count) / 16_000
-            let results = try await recognizer.recognize(samples)
-            for result in results {
-                let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard result.start.isFinite, result.end.isFinite, result.start >= 0,
-                      result.end > result.start, result.end <= end - start + 0.05 else {
-                    throw ArchiveError.invalidRecognition
-                }
-                guard !text.isEmpty else { continue }
-                let begin = start + max(0, result.start)
-                let finish = min(end, start + result.end)
-                guard finish > begin else { continue }
-                let speaker: SpeakerIdentity = initial.mode == .online ? (issue.source == .microphone ? .you : .remote) : .unknown
-                recovered.append(Utterance(text: text, start: begin, end: finish, source: issue.source, speaker: speaker))
+            var segmenter = SilenceEndpointSegmenter()
+            var windows: [Range<Int>] = []
+            var cursor = range.lowerBound
+            let chunkFrames = 240_000
+            while cursor < range.upperBound {
+                try Task.checkCancellation()
+                let chunkEnd = min(range.upperBound, cursor + chunkFrames)
+                let clip = Utterance(text: "", start: Double(cursor) / 16_000, end: Double(chunkEnd) / 16_000, source: issue.source, speaker: .unknown)
+                windows.append(contentsOf: segmenter.append(try audioSamples(for: clip, in: id), atFrame: cursor))
+                cursor = chunkEnd
             }
-            startFrame += count
-          }
+            if let tail = segmenter.finish() { windows.append(tail) }
+            for window in windows {
+                try Task.checkCancellation()
+                let start = Double(window.lowerBound) / 16_000
+                let end = Double(window.upperBound) / 16_000
+                let clip = Utterance(text: "", start: start, end: end, source: issue.source, speaker: .unknown)
+                let samples = try audioSamples(for: clip, in: id)
+                let results = try await recognizer.recognize(samples)
+                for result in results {
+                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard result.start.isFinite, result.end.isFinite, result.start >= 0,
+                          result.end > result.start, result.end <= end - start + 0.05 else {
+                        throw ArchiveError.invalidRecognition
+                    }
+                    guard !text.isEmpty else { continue }
+                    let begin = start + max(0, result.start)
+                    let finish = min(end, start + result.end)
+                    guard finish > begin else { continue }
+                    let speaker: SpeakerIdentity = initial.mode == .online ? (issue.source == .microphone ? .you : .remote) : .unknown
+                    recovered.append(Utterance(text: text, start: begin, end: finish, source: issue.source, speaker: speaker))
+                }
+            }
         }
         try Task.checkCancellation()
         var current = try load(id)
@@ -245,6 +275,8 @@ public actor MeetingArchive {
             if (try? FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty) == true { try? FileManager.default.removeItem(at: folder) }
             throw error
         }
+        recordCache[id] = nil
+        assistantCache[id] = nil
     }
 
     public func restoreFromTrash(_ id: UUID) throws {
@@ -253,6 +285,8 @@ public actor MeetingArchive {
               !FileManager.default.fileExists(atPath: recordURL(id).path) else { throw WorkspaceError.invalidTransition }
         try moveAssets(trashAssets(id, folder: folder).map { ($0.1, $0.0) })
         try FileManager.default.removeItem(at: folder)
+        recordCache[id] = nil
+        assistantCache[id] = nil
     }
 
     /// Permanently removes one already-trashed meeting and all of its archived assets.
@@ -265,6 +299,8 @@ public actor MeetingArchive {
             throw WorkspaceError.invalidTransition
         }
         try FileManager.default.removeItem(at: folder)
+        recordCache[id] = nil
+        assistantCache[id] = nil
     }
 
     public func trashedMeetings() throws -> [MeetingRecord] {
@@ -393,5 +429,13 @@ public actor MeetingArchive {
 
     private func recordURL(_ id: UUID) -> URL {
         directory.appendingPathComponent(id.uuidString).appendingPathExtension("json")
+    }
+
+    private func assistantURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("assistant").appendingPathComponent(id.uuidString).appendingPathExtension("json")
+    }
+
+    private func modificationDate(_ url: URL) -> Date? {
+        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 }

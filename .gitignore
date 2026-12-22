@@ -38,3 +38,6 @@ Recordings/
 # Secrets
 *.env
 Secrets.plist
+
+# WorkBuddy workspace notes
+.workbuddy/

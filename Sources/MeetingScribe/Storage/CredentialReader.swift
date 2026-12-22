@@ -67,6 +67,12 @@ struct CredentialReader: Sendable {
               let secretKey = try await read(account: SettingsKey.tencentSecretKey) else { return nil }
         return TencentSpeakerCredentials(appID: appID, secretID: secretID, secretKey: secretKey)
     }
+
+    func qwenCredentials() async throws -> QwenASRCredentials? {
+        guard let apiKey = try await read(account: SettingsKey.qwenAPIKey) else { return nil }
+        let workspaceID = try await read(account: SettingsKey.qwenWorkspaceID) ?? ""
+        return QwenASRCredentials(apiKey: apiKey, workspaceID: workspaceID)
+    }
 }
 
 private actor CredentialLookupRegistry {

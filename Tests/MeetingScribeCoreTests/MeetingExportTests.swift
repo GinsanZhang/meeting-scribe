@@ -157,3 +157,20 @@ private struct ExportFixtureModel: AssistantGenerating {
     #expect(text.contains("（待复核）"))
     #expect(!text.contains("（已确认）"))
 }
+
+@Test func markdownExportIncludesMeetingBackgroundAndGoalsWhenProvided() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    var record = MeetingRecord(title: "方案评审", mode: .online,
+                               background: "背景：客户要求月底上线。", goals: "目标：确认上线日期与负责人。")
+    record.utterances = [Utterance(text: "周五确认上线", start: 0, end: 1, source: .system, speaker: .remote)]
+    let file = root.appendingPathComponent("会议.md")
+    try MeetingExporter().write(record: record, assistant: AssistantState(), to: file, format: .markdown)
+    let text = try String(contentsOf: file, encoding: .utf8)
+    #expect(text.contains("## 会议背景"))
+    #expect(text.contains("背景：客户要求月底上线。"))
+    #expect(text.contains("## 会议目标"))
+    #expect(text.contains("目标：确认上线日期与负责人。"))
+    #expect(text.range(of: "## 会议背景")!.lowerBound < text.range(of: "## 会议目标")!.lowerBound)
+}

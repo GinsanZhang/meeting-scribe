@@ -268,6 +268,7 @@ public actor MeetingAssistant {
     private var questionGeneration = UUID()
     private var latestSpeech: [UUID: String] = [:]
     private var sourceRevision = 0
+    private var checkedKnowledgeVersion: Int?
 
     deinit { for observer in observers.values { observer.finish() } }
 
@@ -411,6 +412,11 @@ public actor MeetingAssistant {
     }
 
     public func refreshKnowledgeSources() async {
+        if let knowledgeLibrary {
+            let version = await knowledgeLibrary.currentEvidenceVersion
+            guard version != checkedKnowledgeVersion else { return }
+            checkedKnowledgeVersion = version
+        }
         for answer in state.conversation where answer.status == .ready || answer.status == .insufficientEvidence {
             guard !(await knowledgeIsCurrent(answer.knowledge)) else { continue }
             if let index = state.conversation.firstIndex(where: { $0.id == answer.id && $0.status == answer.status && $0.knowledge == answer.knowledge }) {
@@ -1121,11 +1127,8 @@ public actor MeetingAssistant {
     }
 
     private func knowledgeIsCurrent(_ passages: [KnowledgePassage]) async -> Bool {
-        guard let knowledgeLibrary else { return true }
-        for passage in passages {
-            if await knowledgeLibrary.resolve(passage.id).status != .current { return false }
-        }
-        return true
+        guard let knowledgeLibrary, !passages.isEmpty else { return true }
+        return await knowledgeLibrary.areCurrent(passages.map(\.id))
     }
 
     private func sourceChanged(_ pins: [UUID: String]?, ids: [UUID]) -> Bool {

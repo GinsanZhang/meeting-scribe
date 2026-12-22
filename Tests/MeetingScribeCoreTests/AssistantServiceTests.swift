@@ -570,6 +570,29 @@ private actor FailedMinutesSupplementHTTP: AssistantHTTPTransport {
     #expect(messages.last?["content"]?.contains(speech.id.uuidString) == true)
 }
 
+@Test func disablingThinkingIsSentOnlyWhenTheConfigurationRequestsIt() async throws {
+    let output = AssistantOutput(answer: AnswerProposal(text: "资料不足", utteranceIDs: [], status: .insufficientEvidence))
+    let content = String(decoding: try JSONEncoder().encode(output), as: UTF8.self)
+    let payload = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["role": "assistant", "content": content]]]])
+    let endpoint = URL(string: "https://example.invalid/v1/chat/completions")!
+    var meeting = MeetingRecord(title: "云端请求", mode: .online)
+    meeting.utterances = [Utterance(text: "确认周一上线", start: 0, end: 1, source: .system, speaker: .remote)]
+
+    let disabledTransport = FixtureAssistantHTTP(data: payload)
+    let disabled = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(endpoint, apiKey: "test-only-key"), model: "Qwen/Qwen3.6-35B-A3B", disablesThinking: true), transport: disabledTransport)
+    await MeetingAssistant(model: disabled).observe(meeting)
+    let disabledData = try #require(await disabledTransport.request?.httpBody)
+    let disabledBody = try #require(try JSONSerialization.jsonObject(with: disabledData) as? [String: Any])
+    #expect(disabledBody["enable_thinking"] as? Bool == false)
+
+    let defaultTransport = FixtureAssistantHTTP(data: payload)
+    let standard = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .chatCompletions(endpoint, apiKey: "test-only-key"), model: "Qwen/Qwen2.5-7B-Instruct"), transport: defaultTransport)
+    await MeetingAssistant(model: standard).observe(meeting)
+    let defaultData = try #require(await defaultTransport.request?.httpBody)
+    let defaultBody = try #require(try JSONSerialization.jsonObject(with: defaultData) as? [String: Any])
+    #expect(defaultBody["enable_thinking"] == nil)
+}
+
 private actor FixtureAssistantHTTP: AssistantHTTPTransport {
     let data: Data
     var request: URLRequest?
@@ -779,4 +802,52 @@ private actor CountingCancelledAssistantHTTP: AssistantHTTPTransport {
     #expect(!body.contains("OUT_OF_SCOPE_SENTINEL_8293"))
     #expect(body.contains(speech.text))
     #expect(await assistant.snapshot().assistance.first?.knowledge.first?.id == passage.id)
+}
+
+@Test func meetingBackgroundAndGoalsAreSentAsAssistantContextAndGuidedByInstructions() async throws {
+    var meeting = MeetingRecord(title: "预算沟通", mode: .online,
+                                background: "客户去年预算为八十万元，本次希望不增加总额。",
+                                goals: "确认最终报价区间与审批负责人。")
+    meeting.utterances = [Utterance(text: "我们报价八十五万元，下周确认。", start: 0, end: 2, source: .system, speaker: .remote)]
+    let output = AssistantOutput(answer: AnswerProposal(text: "尚未确认，需要核对。", utteranceIDs: [meeting.utterances[0].id], status: .insufficientEvidence))
+    let content = String(decoding: try JSONEncoder().encode(output), as: UTF8.self)
+    let data = try JSONSerialization.data(withJSONObject: ["message": ["role": "assistant", "content": content]])
+    let transport = FixtureAssistantHTTP(data: data)
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .ollama(URL(string: "http://localhost:11434/api/chat")!), model: "fixture"), transport: transport)
+    let assistant = MeetingAssistant(model: model)
+    await assistant.ask("报价是否有变化？", in: meeting)
+    let request = try #require(await transport.request?.httpBody)
+    let body = try JSONSerialization.jsonObject(with: request) as! [String: Any]
+    let messages = body["messages"] as! [[String: String]]
+    #expect(messages.first?["content"]?.contains("background 或 goals") == true)
+    #expect(messages.first?["content"]?.contains("跟进目标") == true)
+    let input = try JSONSerialization.jsonObject(with: Data(messages.last!["content"]!.utf8)) as! [String: Any]
+    #expect(input["background"] as? String == "客户去年预算为八十万元，本次希望不增加总额。")
+    #expect(input["goals"] as? String == "确认最终报价区间与审批负责人。")
+}
+
+@Test func veryLongBackgroundIsClippedSoTheAssistantStillFitsItsContextBudget() async throws {
+    var meeting = MeetingRecord(title: "长背景", mode: .online,
+                                background: String(repeating: "很长的背景资料内容。", count: 1_200),
+                                goals: String(repeating: "很长的目标说明。", count: 400))
+    meeting.utterances = [Utterance(text: "现在确认时间。", start: 0, end: 1, source: .system, speaker: .remote)]
+    let output = AssistantOutput(answer: AnswerProposal(text: "尚未确认。", utteranceIDs: [], status: .insufficientEvidence))
+    let content = String(decoding: try JSONEncoder().encode(output), as: UTF8.self)
+    let data = try JSONSerialization.data(withJSONObject: ["message": ["role": "assistant", "content": content]])
+    let transport = FixtureAssistantHTTP(data: data)
+    let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: .ollama(URL(string: "http://localhost:11434/api/chat")!), model: "fixture"), transport: transport)
+    let assistant = MeetingAssistant(model: model)
+    await assistant.ask("几点确认？", in: meeting)
+    let state = await assistant.snapshot()
+    #expect(state.conversation.last?.status != .failed)
+    #expect(state.conversation.last?.text.contains("尚未确认") == true)
+    let request = try #require(await transport.request?.httpBody)
+    let body = try JSONSerialization.jsonObject(with: request) as! [String: Any]
+    let messages = body["messages"] as! [[String: String]]
+    #expect(messages.reduce(0) { $0 + $1["content"]!.utf8.count } <= 14_000)
+    let input = try JSONSerialization.jsonObject(with: Data(messages.last!["content"]!.utf8)) as! [String: Any]
+    let background = try #require(input["background"] as? String)
+    let goals = try #require(input["goals"] as? String)
+    #expect(background.utf8.count <= 1_800 && background.hasSuffix("…"))
+    #expect(goals.utf8.count <= 900 && goals.hasSuffix("…"))
 }

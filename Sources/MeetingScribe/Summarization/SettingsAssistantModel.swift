@@ -20,7 +20,8 @@ struct SettingsAssistantModel: AssistantGenerating {
         guard let url = selection.provider.chatCompletionsURL else { throw SummaryError.badResponse }
         let endpoint = AssistantEndpoint.chatCompletions(url, apiKey: key)
         try Task.checkCancellation()
-        let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: endpoint, model: selection.model))
+        let model = ChatAssistantModel(configuration: AssistantServiceConfiguration(endpoint: endpoint, model: selection.model,
+            disablesThinking: selection.provider.disablesThinking(for: selection.model)))
         return try await model.generate(context)
     }
 }

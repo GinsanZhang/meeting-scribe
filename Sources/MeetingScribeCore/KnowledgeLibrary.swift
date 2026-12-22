@@ -58,6 +58,9 @@ public actor KnowledgeLibrary {
     private let directory: URL
     private var documents: [KnowledgeDocument]
     private var projectList: [KnowledgeProject]
+    private var passageIndex: [UUID: (document: Int, passage: Int)] = [:]
+    private var snapshotVersion = 0
+    private var evidenceVersion = 0
 
     public init(directory: URL) throws {
         self.directory = directory
@@ -90,11 +93,20 @@ public actor KnowledgeLibrary {
         if catalogChanged {
             try JSONEncoder().encode(documents).write(to: catalog, options: .atomic)
         }
+        passageIndex = Self.makePassageIndex(documents)
+        snapshotVersion = 1
+        evidenceVersion = 1
     }
 
     public func list() -> [KnowledgeDocument] { documents.filter { $0.status != .removed } }
 
     public func projects() -> [KnowledgeProject] { projectList }
+
+    /// Increments on every catalog change that affects what the UI lists.
+    public var currentSnapshotVersion: Int { snapshotVersion }
+
+    /// Increments only when document passages or their validity can change.
+    public var currentEvidenceVersion: Int { evidenceVersion }
 
     public func importConfirmedMinutes(meeting: MeetingRecord, assistant: AssistantState, projectID: UUID? = nil) throws -> KnowledgeDocument {
         let notes = assistant.notes.filter { note in
@@ -124,6 +136,9 @@ public actor KnowledgeLibrary {
         let updated = documents + [document]
         try JSONEncoder().encode(updated).write(to: directory.appendingPathComponent("catalog.json"), options: .atomic)
         documents = updated
+        passageIndex = Self.makePassageIndex(documents)
+        snapshotVersion += 1
+        evidenceVersion += 1
         return document
     }
 
@@ -134,6 +149,7 @@ public actor KnowledgeLibrary {
         let updated = projectList + [project]
         try JSONEncoder().encode(updated).write(to: directory.appendingPathComponent("projects.json"), options: .atomic)
         projectList = updated
+        snapshotVersion += 1
         return project
     }
 
@@ -143,6 +159,7 @@ public actor KnowledgeLibrary {
         let old = documents[index].projectID
         documents[index].projectID = projectID
         do { try persist() } catch { documents[index].projectID = old; throw error }
+        snapshotVersion += 1
     }
 
     public func retryImport(_ id: UUID, from url: URL) throws -> KnowledgeDocument {
@@ -191,6 +208,9 @@ public actor KnowledgeLibrary {
         }
         documents[index] = document
         try persist()
+        passageIndex = Self.makePassageIndex(documents)
+        snapshotVersion += 1
+        evidenceVersion += 1
         return document
     }
 
@@ -219,17 +239,38 @@ public actor KnowledgeLibrary {
         documents[index].status = .removed
         do { try persist() }
         catch { documents[index].status = previous; throw error }
+        snapshotVersion += 1
+        evidenceVersion += 1
     }
 
     public func resolve(_ passageID: UUID) -> KnowledgeEvidence {
-        for document in documents {
-            if let passage = document.passages.first(where: { $0.id == passageID }) {
-                let status: KnowledgeEvidenceStatus = document.status == .removed ? .removed
-                    : (document.version == passage.version ? .current : .superseded)
-                return KnowledgeEvidence(passage: passage, status: status)
+        guard let entry = passageIndex[passageID],
+              documents.indices.contains(entry.document) else {
+            return KnowledgeEvidence(passage: nil, status: .missing)
+        }
+        let document = documents[entry.document]
+        guard document.passages.indices.contains(entry.passage) else {
+            return KnowledgeEvidence(passage: nil, status: .missing)
+        }
+        let passage = document.passages[entry.passage]
+        let status: KnowledgeEvidenceStatus = document.status == .removed ? .removed
+            : (document.version == passage.version ? .current : .superseded)
+        return KnowledgeEvidence(passage: passage, status: status)
+    }
+
+    public func areCurrent(_ passageIDs: [UUID]) -> Bool {
+        passageIDs.allSatisfy { resolve($0).status == .current }
+    }
+
+    private static func makePassageIndex(_ documents: [KnowledgeDocument]) -> [UUID: (document: Int, passage: Int)] {
+        var index: [UUID: (document: Int, passage: Int)] = [:]
+        index.reserveCapacity(documents.reduce(0) { $0 + $1.passages.count })
+        for (documentIndex, document) in documents.enumerated() {
+            for (passageIndex, passage) in document.passages.enumerated() {
+                index[passage.id] = (documentIndex, passageIndex)
             }
         }
-        return KnowledgeEvidence(passage: nil, status: .missing)
+        return index
     }
 
     private func persist() throws {

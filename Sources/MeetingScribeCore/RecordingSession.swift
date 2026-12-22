@@ -170,10 +170,12 @@ public actor RecordingSession {
     private var workspace: MeetingWorkspace
     private let capture: any AudioCapturing
     private let recognizer: any SpeechRecognizing
+    private let glossary: TranscriptionGlossary
     private var windowStepFrames = 80_000
     private let archive: MeetingArchive
     private let speakerAnalyzer: (any SpeakerAnalyzing)?
     private let speakerStreamFactory: (any OnlineSpeakerConnectionFactory)?
+    private let speechSeparator: (any SpeechSeparating)?
     private let streamBufferPacketLimit: Int
     private let streamCompletionTimeout: TimeInterval
     private struct StreamWorker {
@@ -195,6 +197,7 @@ public actor RecordingSession {
     private var sourceEventTask: Task<Void, Never>?
     private var task: Task<Void, Never>?
     private var tracks: [AudioSource: TrackProgress] = [:]
+    private var segmenters: [AudioSource: SilenceEndpointSegmenter] = [:]
     private var lookbackFrames = 0
     private var isStarting = false
     private var cancelled = false
@@ -312,13 +315,16 @@ public actor RecordingSession {
         return stream
     }
 
-    public init(title: String, mode: MeetingMode, capture: any AudioCapturing, recognizer: any SpeechRecognizing, archive: MeetingArchive, speakerAnalyzer: (any SpeakerAnalyzing)? = nil, recordingSettings: MeetingRecordingSettings? = nil, speakerStreamFactory: (any OnlineSpeakerConnectionFactory)? = nil, streamBufferPacketLimit: Int = 128, streamCompletionTimeout: TimeInterval = 30) {
-        workspace = MeetingWorkspace(title: title, mode: mode, recordingSettings: recordingSettings)
+    public init(title: String, mode: MeetingMode, capture: any AudioCapturing, recognizer: any SpeechRecognizing, archive: MeetingArchive, speakerAnalyzer: (any SpeakerAnalyzing)? = nil, recordingSettings: MeetingRecordingSettings? = nil, speakerStreamFactory: (any OnlineSpeakerConnectionFactory)? = nil, streamBufferPacketLimit: Int = 128, streamCompletionTimeout: TimeInterval = 30, glossary: TranscriptionGlossary = .empty, speechSeparator: (any SpeechSeparating)? = nil, background: String? = nil, goals: String? = nil) {
+        workspace = MeetingWorkspace(title: title, mode: mode, recordingSettings: recordingSettings,
+                                     background: background, goals: goals)
         self.capture = capture
         self.recognizer = recognizer
+        self.glossary = glossary
         self.archive = archive
         self.speakerAnalyzer = speakerAnalyzer
         self.speakerStreamFactory = speakerStreamFactory
+        self.speechSeparator = speechSeparator
         self.streamBufferPacketLimit = max(1, min(1024, streamBufferPacketLimit))
         self.streamCompletionTimeout = streamCompletionTimeout.isFinite && streamCompletionTimeout > 0 ? min(streamCompletionTimeout, 300) : 30
     }
@@ -436,7 +442,8 @@ public actor RecordingSession {
                     meters.values.forEach { $0.yield(inputLevels) }
                 }
                 var progress = tracks[packet.source] ?? TrackProgress()
-                progress.endFrame = max(progress.endFrame, Int((packet.start * 16_000).rounded()) + packet.samples.count)
+                let packetStartFrame = Int((packet.start * 16_000).rounded())
+                progress.endFrame = max(progress.endFrame, packetStartFrame + packet.samples.count)
                 if let factory = speakerStreamFactory {
                     tracks[packet.source] = progress
                     if streamWorkers[packet.source] == nil {
@@ -463,17 +470,21 @@ public actor RecordingSession {
                     }
                     continue
                 }
-                while progress.nextFrame + 96_000 <= progress.endFrame {
-                    var endFrame = progress.nextFrame + 96_000
-                    if windowStepFrames == 96_000 {
-                        let clip = Utterance(text: "", start: Double(progress.nextFrame) / 16_000,
-                                             end: Double(endFrame) / 16_000, source: packet.source, speaker: .unknown)
-                        let samples = try await archive.audioSamples(for: clip, in: workspace.record.id)
-                        endFrame = progress.nextFrame + TranscriptionWindowing.quietBoundary(in: samples)
+                if windowStepFrames == 96_000 {
+                    var segmenter = segmenters[packet.source] ?? Self.makeSegmenter(separating: speechSeparator != nil)
+                    let windows = segmenter.append(packet.samples, atFrame: packetStartFrame)
+                    segmenters[packet.source] = segmenter
+                    for window in windows {
+                        jobs.yield(Window(source: packet.source, startFrame: window.lowerBound, endFrame: window.upperBound))
+                        progress.scheduledEnd = window.upperBound
                     }
-                    jobs.yield(Window(source: packet.source, startFrame: max(0, progress.nextFrame - lookbackFrames), endFrame: endFrame))
-                    progress.scheduledEnd = endFrame
-                    progress.nextFrame = windowStepFrames == 96_000 ? endFrame : progress.nextFrame + windowStepFrames
+                } else {
+                    while progress.nextFrame + 96_000 <= progress.endFrame {
+                        let endFrame = progress.nextFrame + 96_000
+                        jobs.yield(Window(source: packet.source, startFrame: max(0, progress.nextFrame - lookbackFrames), endFrame: endFrame))
+                        progress.scheduledEnd = endFrame
+                        progress.nextFrame += windowStepFrames
+                    }
                 }
                 tracks[packet.source] = progress
             }
@@ -488,7 +499,15 @@ public actor RecordingSession {
         publish()
         await saveProgress()
         for source in [AudioSource.microphone, .system] where speakerStreamFactory == nil {
-            if let progress = tracks[source], progress.endFrame > progress.scheduledEnd {
+            guard var progress = tracks[source] else { continue }
+            if windowStepFrames == 96_000 {
+                if var segmenter = segmenters[source], let tail = segmenter.finish() {
+                    segmenters[source] = segmenter
+                    jobs.yield(Window(source: source, startFrame: tail.lowerBound, endFrame: tail.upperBound))
+                    progress.scheduledEnd = tail.upperBound
+                    tracks[source] = progress
+                }
+            } else if progress.endFrame > progress.scheduledEnd {
                 jobs.yield(Window(source: source, startFrame: max(0, progress.nextFrame - lookbackFrames), endFrame: progress.endFrame))
             }
         }
@@ -512,25 +531,35 @@ public actor RecordingSession {
                 let clip = Utterance(text: "", start: window.start, end: window.end, source: window.source, speaker: .unknown)
                 var samples = try await archive.audioSamples(for: clip, in: workspace.record.id)
                 guard samples.contains(where: { abs($0) > 0.000_01 }) else { continue }
-                if samples.count < 96_000 { samples += [Float](repeating: 0, count: 96_000 - samples.count) }
-                let results = try await recognizer.recognize(samples)
                 var activities: [SpeakerActivity] = []
-                if workspace.record.mode == .inPerson, let speakerAnalyzer {
-                    do { activities = try await speakerAnalyzer.analyze(samples) }
-                    catch {
-                        let message = "说话人识别暂不可用，文字和原音继续保存：\(error.localizedDescription)"
-                        errorMessage = message
-                        workspace.processingFailed(MeetingProcessingIssue(id: UUID(), kind: .speakerIdentification, source: window.source, start: window.start, end: window.end, message: message))
+                var identities: [Int: SpeakerIdentity] = [:]
+                let translations: [(RecognizedSpeech, SpeakerIdentity)]
+                if let speechSeparator, workspace.record.mode == .inPerson,
+                   let separated = await separatedTranslations(samples: samples, window: window, separator: speechSeparator) {
+                    // The mixture is replaced by per-voice recognition results;
+                    // voiceprint clustering is skipped for provisional separated labels.
+                    translations = separated
+                } else {
+                    if samples.count < 96_000 { samples += [Float](repeating: 0, count: 96_000 - samples.count) }
+                    let results = try await recognizer.recognize(samples)
+                    if workspace.record.mode == .inPerson, let speakerAnalyzer {
+                        do { activities = try await speakerAnalyzer.analyze(samples) }
+                        catch {
+                            let message = "说话人识别暂不可用，文字和原音继续保存：\(error.localizedDescription)"
+                            errorMessage = message
+                            workspace.processingFailed(MeetingProcessingIssue(id: UUID(), kind: .speakerIdentification, source: window.source, start: window.start, end: window.end, message: message))
+                        }
                     }
+                    identities = speakerTracker.identify(activities)
+                    translations = identifiedSpeech(results, activities: activities, identities: identities)
                 }
-                let identities = speakerTracker.identify(activities)
                 let voiceModelID = await speakerAnalyzer?.modelID ?? ""
                 let earlierSpeech = workspace.record.utterances
                 let retainedBoundary = earlierSpeech.filter {
                     $0.source == window.source && $0.start < window.start && $0.end > window.start
                 }.map(\.end).max() ?? window.start
                 var revisedIDs = Set<UUID>()
-                for (recognized, speaker) in identifiedSpeech(results, activities: activities, identities: identities) {
+                for (recognized, speaker) in translations {
                     var result = recognized
                     if lookbackFrames > 0, result.start + window.start < retainedBoundary {
                         if result.end + window.start <= retainedBoundary { continue }
@@ -544,7 +573,7 @@ public actor RecordingSession {
                     }
                     let start = max(0, result.start) + window.start
                     let end = min(window.end, result.end + window.start)
-                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let text = glossary.correcting(result.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     guard end > start, !text.isEmpty else { continue }
                     let previous = lookbackFrames > 0 ? earlierSpeech.filter {
                         guard $0.source == window.source, !revisedIDs.contains($0.id), $0.start >= window.start - 0.05,
@@ -631,6 +660,36 @@ public actor RecordingSession {
                 } catch { /* The stream completed before the deadline. */ }
             })
         }
+    }
+
+    static func makeSegmenter(separating: Bool) -> SilenceEndpointSegmenter {
+        guard separating else { return SilenceEndpointSegmenter() }
+        var configuration = SilenceEndpointSegmenter.Configuration()
+        configuration.minimumWindowFrames = 16_000
+        configuration.maximumWindowFrames = SpeechSeparationModelStore.maximumSamples
+        configuration.quietSearchFrames = 16_000
+        return SilenceEndpointSegmenter(configuration: configuration)
+    }
+
+    /// Runs two-speaker separation on a window and transcribes each voice when
+    /// both separated tracks contain speech. Returns nil to keep the existing
+    /// mixture transcription path when separation is unavailable, fails, or
+    /// finds only one active voice.
+    private func separatedTranslations(samples: [Float], window: Window, separator: any SpeechSeparating) async -> [(RecognizedSpeech, SpeakerIdentity)]? {
+        var padded = samples
+        if padded.count < separator.maximumSamples {
+            padded += [Float](repeating: 0, count: separator.maximumSamples - padded.count)
+        }
+        let tracks: [[Float]]
+        do { tracks = try await separator.separate(padded) }
+        catch { return nil }
+        guard let overlap = SpeechSeparationAnalysis.overlap(in: tracks, mixture: padded) else { return nil }
+        let lower = (try? await recognizer.recognize(overlap.lower)) ?? []
+        let higher = (try? await recognizer.recognize(overlap.higher)) ?? []
+        guard !lower.isEmpty || !higher.isEmpty else { return nil }
+        let lowerIdentity = SpeakerIdentity(id: "separated-1", name: "说话人 1")
+        let higherIdentity = SpeakerIdentity(id: "separated-2", name: "说话人 2")
+        return lower.map { ($0, lowerIdentity) } + higher.map { ($0, higherIdentity) }
     }
 
     private func identifiedSpeech(_ results: [RecognizedSpeech], activities: [SpeakerActivity], identities: [Int: SpeakerIdentity]) -> [(RecognizedSpeech, SpeakerIdentity)] {

@@ -16,11 +16,17 @@ public protocol OnlineSpeakerSocket: Sendable {
 /// configured recording session. Signed URLs must not be logged.
 public actor URLSessionSpeakerSocket: OnlineSpeakerSocket {
     private let url: URL
+    private let headers: [String: String]
     private var task: URLSessionWebSocketTask?
-    public init(url: URL) { self.url = url }
+    public init(url: URL, headers: [String: String] = [:]) {
+        self.url = url
+        self.headers = headers
+    }
     public func connect() async throws {
         guard task == nil else { throw OnlineSpeakerConnection.ConnectionError.invalidState }
-        let socket = URLSession.shared.webSocketTask(with: url)
+        var request = URLRequest(url: url)
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let socket = URLSession.shared.webSocketTask(with: request)
         task = socket
         socket.resume()
     }
@@ -131,4 +137,9 @@ public actor OnlineSpeakerConnection {
     }
 
     public func close() async { state = .closed; await socket.close() }
+}
+
+
+extension OnlineSpeakerConnection: OnlineTranscriptConnection {
+    public func isStreamFinished() -> Bool { isFinished }
 }

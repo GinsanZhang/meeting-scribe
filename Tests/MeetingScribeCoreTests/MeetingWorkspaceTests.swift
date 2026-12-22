@@ -88,3 +88,34 @@ import MeetingScribeCore
     #expect(legacySettings.assistantProvider == nil)
     #expect(legacySettings.assistantModel == nil)
 }
+
+@Test func meetingBackgroundAndGoalsSurviveSavingAndLegacyDecoding() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let archive = try MeetingArchive(directory: directory)
+    var workspace = MeetingWorkspace(
+        title: "薪酬方案评审",
+        mode: .online,
+        background: "参会人：人力资源部与财务部；上次会议已确认总额口径。",
+        goals: "确认各级薪级调整幅度，并明确下周二前的报批安排。"
+    )
+    try workspace.start(at: Date(timeIntervalSince1970: 1_000))
+    try await archive.save(workspace.record)
+
+    let reopened = try MeetingArchive(directory: directory)
+    let restored = try await reopened.load(workspace.record.id)
+    #expect(restored.background == "参会人：人力资源部与财务部；上次会议已确认总额口径。")
+    #expect(restored.goals == "确认各级薪级调整幅度，并明确下周二前的报批安排。")
+
+    let legacy: [String: Any] = [
+        "id": UUID().uuidString,
+        "title": "旧会议",
+        "mode": "online",
+        "phase": "review",
+        "utterances": [],
+        "revision": 1
+    ]
+    let decoded = try JSONDecoder().decode(MeetingRecord.self, from: JSONSerialization.data(withJSONObject: legacy))
+    #expect(decoded.background == nil)
+    #expect(decoded.goals == nil)
+}

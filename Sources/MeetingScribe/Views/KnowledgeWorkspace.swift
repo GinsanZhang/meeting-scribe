@@ -41,12 +41,23 @@ struct KnowledgeWorkspace: View {
         return trimmed.isEmpty ? "新会议" : trimmed
     }
 
+    /// Width reserved for the right-hand "link to current meeting" drawer.
+    private static let associationDrawerWidth: CGFloat = 308
+
     var body: some View {
-        HStack(spacing: 0) {
-            mainKnowledgeColumn
-            Divider()
-            rightAssociationDrawer
-                .frame(width: 308)
+        // Hand both columns a concrete width. Leaving `mainKnowledgeColumn` with
+        // `.frame(maxWidth: .infinity)` as a flexible HStack sibling next to the
+        // fixed-width drawer makes SwiftUI re-measure the whole column during the
+        // stack layout pass, which turns switching to this tab into a ~0.5s hitch.
+        GeometryReader { geometry in
+            let mainWidth = max(0, geometry.size.width - Self.associationDrawerWidth - 1)
+            HStack(spacing: 0) {
+                mainKnowledgeColumn
+                    .frame(width: mainWidth, height: geometry.size.height)
+                Divider()
+                rightAssociationDrawer
+                    .frame(width: Self.associationDrawerWidth, height: geometry.size.height)
+            }
         }
         .background(MeetingTheme.paper)
         .task { await session.refreshKnowledge() }
@@ -138,11 +149,11 @@ struct KnowledgeWorkspace: View {
     }
 
     private var projectColumn: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let counts = Dictionary(grouping: session.knowledgeDocuments.compactMap(\.projectID), by: { $0 }).mapValues(\.count)
+        return VStack(alignment: .leading, spacing: 6) {
             folderButton(id: nil, title: "全部资料", count: session.knowledgeDocuments.count)
             ForEach(session.knowledgeProjects) { project in
-                let count = session.knowledgeDocuments.filter { $0.projectID == project.id }.count
-                folderButton(id: project.id, title: project.name, count: count)
+                folderButton(id: project.id, title: project.name, count: counts[project.id] ?? 0)
             }
             Divider().padding(.vertical, 6)
             if addingProject {
@@ -204,7 +215,8 @@ struct KnowledgeWorkspace: View {
     }
 
     private var documentTableCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let visibleDocuments = self.visibleDocuments
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "folder")
                     .font(.system(size: 16, weight: .semibold))

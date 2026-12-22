@@ -129,6 +129,19 @@ private actor ScriptedSpeakerAnalyzer: SpeakerAnalyzing {
     func analyze(_ samples: [Float]) async throws -> [SpeakerActivity] { outputs.isEmpty ? [] : outputs.removeFirst() }
 }
 
+@Test func recognizedNameHomophonesAreCorrectedBeforeSpeechIsSaved() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let session = RecordingSession(title: "术语纠错", mode: .online,
+        capture: FixtureCapture(packets: [AudioPacket(samples: [Float](repeating: 0.1, count: 96_000), source: .microphone, start: 0)]),
+        recognizer: ScriptedRecognizer([[RecognizedSpeech(text: "他他只要下总同意就行", start: 0, end: 5)]]),
+        archive: archive, glossary: TranscriptionGlossary(entries: ["夏总=下属"]))
+    try await session.start()
+    let record = await session.stop()
+    #expect(record.utterances.map(\.text) == ["他他只要夏总同意就行"])
+}
+
 @Test func aSystemAudioInterruptionIsSavedWhileMicrophoneRecordingContinues() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -454,7 +467,7 @@ private actor DraftSpeakerSocket: OnlineSpeakerSocket {
 }
 
 private struct FixtureOnlineSpeakerFactory: OnlineSpeakerConnectionFactory {
-    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+    func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection {
         OnlineSpeakerConnection(socket: EndToEndSpeakerSocket(), voiceID: "remote")
     }
 }
@@ -479,7 +492,7 @@ private struct FixtureOnlineSpeakerFactory: OnlineSpeakerConnectionFactory {
 }
 
 private struct FailedOnlineSpeakerFactory: OnlineSpeakerConnectionFactory {
-    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection { throw URLError(.cannotConnectToHost) }
+    func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection { throw URLError(.cannotConnectToHost) }
 }
 
 @Test func aFailedOnlineStreamIsReportedWhileRecordingContinues() async throws {
@@ -523,7 +536,7 @@ private struct FailedOnlineSpeakerFactory: OnlineSpeakerConnectionFactory {
 }
 
 private struct NeverHandshakesFactory: OnlineSpeakerConnectionFactory {
-    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+    func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection {
         OnlineSpeakerConnection(socket: NeverHandshakesSocket(), voiceID: "remote")
     }
 }
@@ -584,7 +597,7 @@ private actor NeverHandshakesSocket: OnlineSpeakerSocket {
 private actor CancellationIgnoringSpeakerFactory: OnlineSpeakerConnectionFactory {
     private(set) var started = false
     private(set) var sources: Set<AudioSource> = []
-    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection {
+    func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection {
         started = true
         sources.insert(source)
         await withCheckedContinuation { continuation in
@@ -637,7 +650,7 @@ private actor CancellationIgnoringSpeakerFactory: OnlineSpeakerConnectionFactory
 private struct UnconfiguredSpeakerFactory: OnlineSpeakerConnectionFactory {
     enum Error: Swift.Error { case missingCredentials }
     func prepare() async throws { throw Error.missingCredentials }
-    func makeConnection(for source: AudioSource) async throws -> OnlineSpeakerConnection { throw Error.missingCredentials }
+    func makeConnection(for source: AudioSource) async throws -> any OnlineTranscriptConnection { throw Error.missingCredentials }
 }
 
 private actor CaptureStartCounter: AudioCapturing {
@@ -1234,17 +1247,16 @@ actor PreparingCapture: AudioCapturing {
     try await session.start()
     _ = await session.stop()
     let windows = await recognizer.windows
-    #expect(windows.count == 2)
-    #expect(windows.map { $0.first! } == [0.05, 0.35])
-    #expect(windows.map { $0.last! } == [0.3, 0.6])
+    #expect(windows.count == 1)
+    #expect(windows.flatMap { $0 } == samples)
 }
 
-@Test func onlineTranscriptionPrefersAQuietBoundaryBeforeTheSixSecondLimit() async throws {
+@Test func onlineTranscriptionClosesWindowsAtNaturalPauses() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let archive = try MeetingArchive(directory: directory)
-    var samples = [Float](repeating: 0.2, count: 192_000)
-    for index in 67_200..<70_400 { samples[index] = 0.0001 }
+    var samples = [Float](repeating: 0.2, count: 224_000)
+    for index in 104_000..<116_800 { samples[index] = 0.0001 }
     let recognizer = NonOverlappingRecognizer()
     let session = RecordingSession(title: "停顿分段", mode: .online,
         capture: FixtureCapture(packets: [AudioPacket(samples: samples, source: .microphone, start: 0)]),
@@ -1252,9 +1264,25 @@ actor PreparingCapture: AudioCapturing {
     try await session.start()
     _ = await session.stop()
     let windows = await recognizer.windows
-    #expect(windows.count == 3)
-    #expect(windows[0][80_000] == 0)
-    #expect(windows[1][3_200] == 0.2)
+    #expect(windows.count == 2)
+    #expect(windows[0].count == 106_800)
+    #expect(windows[1].count == 117_200)
+    #expect(Array(windows.joined()) == samples)
+}
+
+@Test func onlineTranscriptionDoesNotSendLongSilenceToTheRecognizer() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let archive = try MeetingArchive(directory: directory)
+    let recognizer = NonOverlappingRecognizer()
+    let session = RecordingSession(title: "长静音", mode: .online,
+        capture: FixtureCapture(packets: [AudioPacket(samples: [Float](repeating: 0, count: 480_000), source: .microphone, start: 0)]),
+        recognizer: recognizer, archive: archive)
+    try await session.start()
+    let stopped = await session.stop()
+    #expect(await recognizer.windows.isEmpty)
+    #expect(stopped.utterances.isEmpty)
+    #expect(stopped.processingIssues?.isEmpty != false)
 }
 
 private actor NonOverlappingRecognizer: SpeechRecognizing {
@@ -1356,4 +1384,21 @@ private actor NonOverlappingRecognizer: SpeechRecognizing {
     try await starting.value
     _ = await session.stop()
     #expect(pending == .loading)
+}
+
+@Test func recordingSessionCapturesPreMeetingBackgroundAndGoalsInTheSavedRecord() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = try MeetingArchive(directory: root)
+    let session = RecordingSession(
+        title: "项目周会", mode: .online,
+        capture: FixtureCapture(packets: []), recognizer: FixtureRecognizer(), archive: archive,
+        background: "客户上周提出月底前完成验收。",
+        goals: "确定验收负责人和最终交付日期。"
+    )
+    try await session.start()
+    let record = await session.stop()
+    let restored = try await MeetingArchive(directory: root).load(record.id)
+    #expect(restored.background == "客户上周提出月底前完成验收。")
+    #expect(restored.goals == "确定验收负责人和最终交付日期。")
 }

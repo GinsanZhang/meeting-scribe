@@ -72,6 +72,8 @@ final class MeetingSession: ObservableObject {
     @Published var historyUntil: Date?
     @Published var historyQuery = ""
     @Published var title = "新会议"
+    @Published var meetingBackground = ""
+    @Published var meetingGoals = ""
     @Published var mode: MeetingMode = .online
     @Published var systemAudioEnabled = (UserDefaults.standard.object(forKey: SettingsKey.captureSystemAudio) as? Bool) ?? true
 
@@ -108,6 +110,7 @@ final class MeetingSession: ObservableObject {
     private var playbackRequest = UUID()
     private var openingRequest = UUID()
     private var pendingUserWrites = 0
+    private var knowledgeSnapshotVersion: Int?
 
     var isPreparing: Bool { isStarting || record?.phase == .loading }
     var isRecording: Bool { record?.phase == .recording || record?.phase == .finishing }
@@ -219,10 +222,26 @@ final class MeetingSession: ObservableObject {
         let recognizer = SiliconFlowSpeechRecognizer(apiKeyProvider: {
             try await CredentialReader().read(account: SummaryProvider.siliconFlow.rawValue)
         }, modelID: transcriptionModel)
-        let speakerStreamFactory: TencentSpeakerConnectionFactory? = transcriptionProvider == .tencent
-            ? TencentSpeakerConnectionFactory(credentialsProvider: {
+        var glossaryEntries = TranscriptionGlossary.entries(from: UserDefaults.standard.string(forKey: SettingsKey.glossary) ?? "")
+        glossaryEntries.append(contentsOf: speakerContacts.map(\.name))
+        let glossary = TranscriptionGlossary(entries: glossaryEntries)
+        let speakerStreamFactory: (any OnlineSpeakerConnectionFactory)?
+        let streamingModel: String
+        switch transcriptionProvider {
+        case .tencent:
+            speakerStreamFactory = TencentSpeakerConnectionFactory(credentialsProvider: {
                 try await CredentialReader().tencentCredentials()
-            }) : nil
+            })
+            streamingModel = "16k_zh_en_speaker_2.0"
+        case .qwenASR:
+            speakerStreamFactory = QwenASRConnectionFactory(credentialsProvider: {
+                try await CredentialReader().qwenCredentials()
+            }, vocabulary: QwenASRRunTask.vocabulary(from: glossary.terms))
+            streamingModel = QwenASRRunTask.modelID
+        case .online:
+            speakerStreamFactory = nil
+            streamingModel = transcriptionModel
+        }
         let assistantProvider = SummaryProvider.active(for: UserDefaults.standard.string(forKey: SettingsKey.summaryProvider))
         let assistantModelKey: String
         switch assistantProvider {
@@ -232,18 +251,30 @@ final class MeetingSession: ObservableObject {
         let assistantModel = assistantProvider.selectedModel(UserDefaults.standard.string(forKey: assistantModelKey))
         let coreMode = MeetingScribeCore.MeetingMode(rawValue: mode.rawValue) ?? .online
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        func trimmedContext(_ value: String) -> String? {
+            let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : clean
+        }
+        let meetingBackground = trimmedContext(self.meetingBackground)
+        let meetingGoals = trimmedContext(self.meetingGoals)
         let capture = NativeAudioCapture(includeSystemAudio: systemAudioEnabled, microphoneUID: microphoneUID.isEmpty ? nil : microphoneUID)
         activeCapture = capture
+        let speechSeparator: (any SpeechSeparating)? = UserDefaults.standard.bool(forKey: SettingsKey.speechSeparationEnabled)
+            ? LazySpeechSeparator() : nil
         let session = RecordingSession(
             title: name.isEmpty ? "新会议" : name, mode: coreMode,
             capture: capture,
             recognizer: recognizer, archive: archive,
-            recordingSettings: MeetingRecordingSettings(transcriptionModel: speakerStreamFactory == nil ? transcriptionModel : "16k_zh_en_speaker_2.0",
+            recordingSettings: MeetingRecordingSettings(transcriptionModel: streamingModel,
                 systemAudioEnabled: coreMode == .online && systemAudioEnabled,
                 assistantProvider: assistantProvider.rawValue,
                 assistantModel: assistantModel,
                 transcriptionProvider: transcriptionProvider.rawValue),
-            speakerStreamFactory: speakerStreamFactory
+            speakerStreamFactory: speakerStreamFactory,
+            glossary: glossary,
+            speechSeparator: speechSeparator,
+            background: meetingBackground,
+            goals: meetingGoals
         )
         recording = session
         preparationStageTask = Task { [weak self] in
@@ -382,6 +413,8 @@ final class MeetingSession: ObservableObject {
         segments = []
         summary = ""
         title = "新会议"
+        meetingBackground = ""
+        meetingGoals = ""
         status = "就绪"
         issue = nil
     }
@@ -394,11 +427,29 @@ final class MeetingSession: ObservableObject {
         do {
             let listing = try await archive.list(query: query, since: since, until: until)
             guard query == historyQuery, since == historySince, until == historyUntil else { return }
-            history = listing.records
+            if !historyMatches(listing.records) { history = listing.records }
             if listing.unreadableCount > 0 {
-                issue = "有 \(listing.unreadableCount) 场会议暂时无法读取，其他记录仍可使用。原文件未改动。"
+                let message = "有 \(listing.unreadableCount) 场会议暂时无法读取，其他记录仍可使用。原文件未改动。"
+                if issue != message { issue = message }
             }
         } catch { issue = "无法读取会议记录：\(error.localizedDescription)" }
+    }
+
+    private func historyMatches(_ records: [MeetingRecord]) -> Bool {
+        guard records.count == history.count else { return false }
+        return zip(records, history).allSatisfy { fresh, cached in
+            fresh.id == cached.id
+                && fresh.revision == cached.revision
+                && fresh.title == cached.title
+                && fresh.phase == cached.phase
+                && fresh.startedAt == cached.startedAt
+                && fresh.endedAt == cached.endedAt
+                && fresh.projectID == cached.projectID
+                && fresh.audioRemovedAt == cached.audioRemovedAt
+                && fresh.background == cached.background
+                && fresh.goals == cached.goals
+                && fresh.utterances.count == cached.utterances.count
+        }
     }
 
     func openMeeting(_ id: UUID) async {
@@ -412,7 +463,10 @@ final class MeetingSession: ObservableObject {
             let assistant = try await assistant(for: resolved)
             await assistant.refreshKnowledgeSources()
             let state = await assistant.snapshot()
-            if state.revision > saved.assistant.revision { try await archive.saveAssistant(state, for: id) }
+            if state.revision > saved.assistant.revision {
+                try await archive.saveAssistant(state, for: id)
+                savedAssistantRevisions[id] = max(savedAssistantRevisions[id] ?? -1, state.revision)
+            }
             guard openingRequest == request else { return }
             if resolved.audioRemovedAt != nil { invalidateAudio([resolved.id]) }
             openedRecord = resolved
@@ -624,6 +678,9 @@ final class MeetingSession: ObservableObject {
     private func assistant(for record: MeetingRecord) async throws -> MeetingAssistant {
         if let existing = assistants[record.id] { observeAssistant(existing, for: record.id); return existing }
         let restored = try await archive?.loadAssistant(for: record.id) ?? AssistantState()
+        if archive != nil {
+            savedAssistantRevisions[record.id] = max(savedAssistantRevisions[record.id] ?? -1, restored.revision)
+        }
         if let existing = assistants[record.id] { observeAssistant(existing, for: record.id); return existing }
         let assistant = MeetingAssistant(model: assistantModel, knowledgeLibrary: knowledgeLibrary, initialState: restored, initialMeeting: record)
         assistants[record.id] = assistant
@@ -672,20 +729,28 @@ final class MeetingSession: ObservableObject {
 
     private func publishAssistant(_ assistant: MeetingAssistant, for id: UUID) async throws {
         let state = await assistant.snapshot()
-        unsavedAssistantIDs.insert(id)
-        if record?.id == id, state.revision >= assistantState.revision { assistantState = state }
-        if openedRecord?.id == id, state.revision >= openedAssistantState.revision { openedAssistantState = state }
+        if record?.id == id, state.revision > assistantState.revision { assistantState = state }
+        if openedRecord?.id == id, state.revision > openedAssistantState.revision { openedAssistantState = state }
+        let alreadySaved = savedAssistantRevisions[id] ?? -1
+        guard state.revision > alreadySaved else {
+            if unsavedAssistantIDs.contains(id) { unsavedAssistantIDs.remove(id) }
+            if failedAssistantIDs.contains(id) { failedAssistantIDs.remove(id) }
+            return
+        }
+        if !unsavedAssistantIDs.contains(id) { unsavedAssistantIDs.insert(id) }
         do {
             guard let archive else { throw CocoaError(.fileNoSuchFile) }
             try await archive.saveAssistant(state, for: id)
-            savedAssistantRevisions[id] = max(savedAssistantRevisions[id] ?? -1, state.revision)
+            savedAssistantRevisions[id] = max(alreadySaved, state.revision)
             let latest = await assistant.snapshot()
             if latest.revision <= (savedAssistantRevisions[id] ?? -1) {
-                unsavedAssistantIDs.remove(id)
-                failedAssistantIDs.remove(id)
+                if unsavedAssistantIDs.contains(id) { unsavedAssistantIDs.remove(id) }
+                if failedAssistantIDs.contains(id) { failedAssistantIDs.remove(id) }
             }
         } catch {
-            if state.revision > (savedAssistantRevisions[id] ?? -1) { failedAssistantIDs.insert(id) }
+            if state.revision > (savedAssistantRevisions[id] ?? -1), !failedAssistantIDs.contains(id) {
+                failedAssistantIDs.insert(id)
+            }
             throw error
         }
     }
@@ -927,14 +992,54 @@ final class MeetingSession: ObservableObject {
     }
 
     func refreshKnowledge() async {
-        knowledgeDocuments = await knowledgeLibrary?.list() ?? []
-        knowledgeProjects = await knowledgeLibrary?.projects() ?? []
+        guard let knowledgeLibrary else {
+            if !knowledgeDocuments.isEmpty { knowledgeDocuments = [] }
+            if !knowledgeProjects.isEmpty { knowledgeProjects = [] }
+            return
+        }
+        var applied = false
+        for _ in 0..<3 {
+            let version = await knowledgeLibrary.currentSnapshotVersion
+            if version == knowledgeSnapshotVersion { return }
+            let documents = await knowledgeLibrary.list()
+            let projects = await knowledgeLibrary.projects()
+            let current = await knowledgeLibrary.currentSnapshotVersion
+            guard current == version else { continue }
+            knowledgeSnapshotVersion = version
+            if !knowledgeDocumentsMatch(documents) { knowledgeDocuments = documents }
+            if !knowledgeProjectsMatch(projects) { knowledgeProjects = projects }
+            applied = true
+            break
+        }
+        guard applied else { return }
         let cached = assistants
         for (id, assistant) in cached {
+            let before = await assistant.snapshot().revision
             await assistant.refreshKnowledgeSources()
+            let after = await assistant.snapshot().revision
+            guard after != before else { continue }
             do { try await publishAssistant(assistant, for: id) }
             catch { issue = "无法保存依据更新状态：\(error.localizedDescription)" }
         }
+    }
+
+    private func knowledgeDocumentsMatch(_ documents: [KnowledgeDocument]) -> Bool {
+        guard documents.count == knowledgeDocuments.count else { return false }
+        return zip(documents, knowledgeDocuments).allSatisfy { fresh, cached in
+            fresh.id == cached.id
+                && fresh.title == cached.title
+                && fresh.projectID == cached.projectID
+                && fresh.status == cached.status
+                && fresh.version == cached.version
+                && fresh.issue == cached.issue
+                && fresh.sourceMeetingID == cached.sourceMeetingID
+                && fresh.passages.count == cached.passages.count
+        }
+    }
+
+    private func knowledgeProjectsMatch(_ projects: [KnowledgeProject]) -> Bool {
+        guard projects.count == knowledgeProjects.count else { return false }
+        return zip(projects, knowledgeProjects).allSatisfy { $0.id == $1.id && $0.name == $1.name }
     }
 
     func createProject(_ name: String) async {
